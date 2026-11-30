@@ -16,7 +16,7 @@ const Native = (() => {
   async function notifPerm() { if (!LN || permAsked) return; permAsked = true; try { const p = await LN.checkPermissions(); if (p.display !== 'granted') await LN.requestPermissions(); } catch (e) {} }
   async function ensureChannel() { if (!LN || platform !== 'android' || channel) return; try { await LN.createChannel({ id: 'run-live', name: 'Corrida ao vivo', description: 'Tempo, distância e ritmo durante a atividade', importance: 2, visibility: 1, vibration: false, lights: false }); channel = true; } catch (e) {} }
   async function liveNotify(title, body) { if (!LN) return; await ensureChannel();
-    try { await LN.schedule({ notifications: [{ id: NID, title, body, largeBody: body, ongoing: true, autoCancel: false, channelId: platform === 'android' ? 'run-live' : undefined, smallIcon: 'ic_stat_run', iconColor: '#D4FF3A', extra: { run: 1 } }] }); } catch (e) {} }
+    try { await LN.schedule({ notifications: [{ id: NID, title, body, largeBody: body, ongoing: true, autoCancel: false, channelId: platform === 'android' ? 'run-live' : undefined, smallIcon: 'ic_stat_run', iconColor: '#6EE7B7', extra: { run: 1 } }] }); } catch (e) {} }
   async function liveClear() { if (!LN) return; try { await LN.cancel({ notifications: [{ id: NID }] }); } catch (e) {} try { await LN.removeAllDeliveredNotifications(); } catch (e) {} }
 
   /* GPS: mesma assinatura de navigator.geolocation.watchPosition, mas segue com a tela bloqueada */

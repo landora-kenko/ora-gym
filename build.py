@@ -1,8 +1,16 @@
-import re,json
+import re, json, os, shutil, subprocess
+# Gera docs/index.html: junta HTML + CSS + JS num arquivo só e minifica (esbuild) quando disponível.
+ESB = os.path.join('node_modules', '.bin', 'esbuild')
+def mini(code, loader):
+    if os.environ.get('NO_MINIFY') or not os.path.exists(ESB): return code
+    try:
+        r = subprocess.run([ESB, '--minify', f'--loader={loader}', '--target=es2020,safari14', '--legal-comments=none'], input=code.encode(), capture_output=True, timeout=60)
+        return r.stdout.decode() if r.returncode == 0 and r.stdout else code
+    except Exception: return code
 h=open('index.dev.html').read()
-h=h.replace('<link rel="stylesheet" href="src/styles.css">','<style>\n'+open('src/styles.css').read()+'\n</style>')
-def rep(m): return '<script>\n'+open(m.group(1)).read()+'\n</script>'
-def mod(m): return '<script type="module">\n'+open(m.group(1)).read()+'\n</script>'
+h=h.replace('<link rel="stylesheet" href="src/styles.css">','<style>\n'+mini(open('src/styles.css').read(),'css')+'\n</style>')
+def rep(m): return '<script>\n'+mini(open(m.group(1)).read(),'js')+'\n</script>'
+def mod(m): return '<script type="module">\n'+mini(open(m.group(1)).read(),'js')+'\n</script>'
 h=re.sub(r'<script type="module" src="(src/[^"]+)"></script>',mod,h)
 h=re.sub(r'<script src="(src/[^"]+)"></script>',rep,h)
 open('docs/index.html','w').write(h)

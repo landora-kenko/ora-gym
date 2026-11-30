@@ -4,7 +4,7 @@
    em andamento que sobrevive a recarregar, resumo com mapa, parciais,
    melhores marcas e controle de tênis.
    ============================================================ */
-const RUN_C = '#D4FF3A';
+const RUN_C = '#6EE7B7';
 const isRunAct = a => a && (a.sport === 'corrida' || a.sport === 'ciclismo');
 const km2 = m => fmt((m || 0) / 1000, 2);
 const kmStr = m => { const k = (m || 0) / 1000; return fmt(k, k >= 100 ? 0 : k >= 10 ? 1 : 2); };
@@ -181,7 +181,7 @@ Screens.runLive = {
     const wrap = $('#rl-wrap', el);
     const sizeMap = () => { const w = wrap.clientWidth, h = wrap.clientHeight; if (!w || !h) return; const D = Math.ceil(Math.hypot(w, h)); Object.assign(mapBox.style, { width: D + 'px', height: D + 'px', left: (w - D) / 2 + 'px', top: (h - D) / 2 + 'px' }); try { map && map.invalidateSize(false); } catch (e) {} };
     sizeMap();
-    if (window.L) { try { map = L.map(mapBox, { zoomControl: false, attributionControl: true, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', zoomSnap: .5 }).setView([-14.2, -51.9], 4);
+    if (window.L) { try { map = L.map(mapBox, { preferCanvas: true, fadeAnimation: false, zoomControl: false, attributionControl: true, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', zoomSnap: .5 }).setView([-14.2, -51.9], 4);
       map.attributionControl.setPrefix(''); baseTiles(map);
       line = L.polyline([], { color, weight: 6, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(map); accC = L.circle([0, 0], { radius: 10, color, weight: 1, opacity: .5, fillColor: color, fillOpacity: .12, interactive: false }); dot = L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 1000, icon: L.divIcon({ className: 'rl-me-wrap', html: `<div class="rl-me" style="--c:${color}"><i class="rl-cone"></i><b></b></div>`, iconSize: [64, 64], iconAnchor: [32, 32] }) });
       map.on('dragstart', () => { follow = false; $t('#rl-rec').classList.add('on'); }); setTimeout(sizeMap, 300); } catch (e) { map = null; } }
@@ -205,11 +205,13 @@ Screens.runLive = {
     /* ----- picos ----- */
     const pkColor = n => PK_C[(n - 1) % PK_C.length];
     const pkUI = () => { const b = $t('#rl-pico'); const p = S.pk;
-      if (!p) { if (Date.now() < pkMsgT) return; b.hidden = true; return; } b.hidden = false; const t = Math.max(0, S.moving - p.t0), d = Math.max(0, S.dist - p.d0);
+      if (!p) { if (Date.now() < pkMsgT) return; b.hidden = true; b._n = 0; return; } b.hidden = false; const t = Math.max(0, S.moving - p.t0), d = Math.max(0, S.dist - p.d0);
       const prog = p.kind === 'dist' ? Math.min(1, d / p.target) : p.kind === 'time' ? Math.min(1, t / p.target) : null;
+      if (b._n === p.n && b._live) { const v = $$('.rl-pk-row b', b); v[0].textContent = hms(t); v[1].textContent = mStr(d); v[2].textContent = pkPace({ t, dist: d }, isRun); const sp = $$('.rl-pk-row span', b)[1]; if (p.kind === 'dist') sp.textContent = 'faltam ' + mStr(Math.max(0, p.target - d)); const bar = $('.rl-tbar i', b); if (bar && prog != null) bar.style.width = prog * 100 + '%'; return; }
+      b._n = p.n; b._live = true;
       b.style.setProperty('--pc', pkColor(p.n)); b.innerHTML = `<div class="between"><span class="rl-pk-k">${icon('bolt', 13, 2.4)}PICO ${p.n} · ${pkName(p)}</span><button class="rl-pk-end" id="rl-pkend">Encerrar</button></div>
         <div class="rl-pk-row"><div><b class="num">${hms(t)}</b><span>tempo</span></div><div><b class="num">${mStr(d)}</b><span>${p.kind === 'dist' ? 'faltam ' + mStr(Math.max(0, p.target - d)) : 'distância'}</span></div><div><b class="num">${pkPace({ t, dist: d }, isRun)}</b><span>${isRun ? 'pace do pico' : 'velocidade'}</span></div></div>${prog != null ? `<div class="rl-tbar"><i style="width:${prog * 100}%;background:var(--pc)"></i></div>` : ''}`;
-      $t('#rl-pkend').onclick = () => endPico(Math.max(0, S.moving - p.t0), Math.max(0, S.dist - p.d0), p.kind !== 'free'); };
+      $t('#rl-pkend').onclick = () => b._live && endPico(Math.max(0, S.moving - p.t0), Math.max(0, S.dist - p.d0), p.kind !== 'free'); };
     const pkCheck = (prevD, prevM) => { const p = S.pk; if (!p) return;
       if (p.kind === 'dist' && S.dist - p.d0 >= p.target) { const need = p.d0 + p.target; const f = S.dist > prevD ? Math.min(1, Math.max(0, (need - prevD) / (S.dist - prevD))) : 1; endPico(Math.max(.1, prevM + f * (S.moving - prevM) - p.t0), p.target); }
       else if (p.kind === 'time' && S.moving - p.t0 >= p.target) { const tEnd = p.t0 + p.target; const f = S.moving > prevM ? Math.min(1, Math.max(0, (tEnd - prevM) / (S.moving - prevM))) : 1; endPico(p.target, Math.max(0, prevD + f * (S.dist - prevD) - p.d0)); } };
@@ -218,10 +220,10 @@ Screens.runLive = {
       S.picos.push(r); persist(true); pkLive && pkLines.push(pkLive); pkLive = null; beep(990, .25, 2); haptic([30, 60, 30]);
       const best = !early && p.kind !== 'free' ? bestPico(p.kind, p.target) : null; const pr = best && (p.kind === 'dist' ? r.t < best.p.t : r.dist > best.p.dist);
       Voice.say(`Pico ${r.n} concluído. ${Math.round(r.dist)} metros em ${Voice.dur(r.t)}.${isRun && r.dist > 30 ? ' Pace ' + Voice.pace(r.t / (r.dist / 1000)) + '.' : ''}${pr ? ' Novo recorde!' : ''}`);
-      const b = $t('#rl-pico'); b.hidden = false; b.style.setProperty('--pc', pkColor(r.n)); pkMsgT = Date.now() + 7000;
+      const b = $t('#rl-pico'); b.hidden = false; b._live = false; b._n = 0; b.style.setProperty('--pc', pkColor(r.n)); pkMsgT = Date.now() + 7000;
       b.innerHTML = `<div class="between"><span class="rl-pk-k">${icon('check', 13, 2.6)}PICO ${r.n} · ${pkName(r)}${early ? ' (encerrado antes)' : ''}</span>${pr ? '<span class="rl-pk-pr">recorde!</span>' : ''}</div><div class="rl-pk-row"><div><b class="num">${hms(r.t)}</b><span>tempo</span></div><div><b class="num">${mStr(r.dist)}</b><span>distância</span></div><div><b class="num">${pkPace(r, isRun)}</b><span>${isRun ? 'pace' : 'velocidade'}</span></div></div>`;
       setTimeout(() => { if (!S.pk && el.isConnected) pkUI(); }, 7100); running(); };
-    const startPico = async (kind, target) => { if (S.pk) return; const b = $t('#rl-pico'); b.hidden = false; b.style.setProperty('--pc', pkColor(S.picos.length + 1)); pkMsgT = 0;
+    const startPico = async (kind, target) => { if (S.pk) return; const b = $t('#rl-pico'); b.hidden = false; b._live = false; b._n = 0; b.style.setProperty('--pc', pkColor(S.picos.length + 1)); pkMsgT = 0;
       for (const n of [3, 2, 1]) { b.innerHTML = `<div class="rl-pk-count"><span>Pico ${S.picos.length + 1} · ${pkName({ kind, target })}</span><b class="num">${n}</b></div>`; beep(660, .1); haptic(8); if (n === 3) Voice.say('Pico em 3, 2, 1'); await wait(Motion.reduced ? 150 : 850); if (!el.isConnected) return; }
       beep(990, .3); Voice.say('Vai!'); if (S.state === 'auto') { S.state = 'run'; S.lastT = Date.now(); $t('#rl-ap').hidden = true; } tick();
       S.pk = { n: S.picos.length + 1, kind, target, t0: S.moving, d0: S.dist, i0: S.pts.length - 1 }; S.fixM = S.moving; S.fixD = S.dist; S.lastMove = Date.now();
@@ -276,13 +278,13 @@ Screens.runLive = {
       const tgt = S.mode === 'dist' ? ` · meta ${fmt(S.target, S.target % 1 ? 1 : 0)} km` : S.mode === 'time' ? ` · meta ${S.target} min` : S.mode === 'int' && S.plan[S.phase] ? ` · ${S.plan[S.phase].k === 'fast' ? 'FORTE' : 'leve'} ${hms(Math.max(0, S.plan[S.phase].s - S.phaseT))}` : '';
       const pk = S.pk ? ` · PICO ${S.pk.n}: ${hms(Math.max(0, S.moving - S.pk.t0))} / ${mStr(S.dist - S.pk.d0)}` : '';
       Native.liveNotify(`${st} · ${hms(S.moving)} (total ${hms(elapsed())})`, `${fmt(S.dist / 1000, 2)} km (${m.toLocaleString('pt-BR')} m) · ${pace}${tgt}${pk}`); };
-    const clock = setInterval(() => { if (!el.isConnected) return; const n = Date.now();
+    const clock = setInterval(() => { if (!el.isConnected) return; const n = Date.now(); const vis = document.visibilityState === 'visible';
       if (S.state === 'run') { const dt = tick();
         if (S.mode === 'int' && S.plan[S.phase]) { S.phaseT += dt; const ph = S.plan[S.phase]; if (S.phaseT >= ph.s) { S.phase++; S.phaseT = 0; const nx = S.plan[S.phase]; haptic([30, 60, 30]); beep(nx && nx.k === 'fast' ? 990 : 660, .3, 2); Voice.say(nx ? (nx.k === 'fast' ? `Tiro ${nx.n}. Acelera!` : 'Recupera. Ritmo leve.') : 'Intervalado concluído. Desaqueça.'); } }
         if (S.pk && S.pk.kind === 'time' && S.moving - S.pk.t0 >= S.pk.target + 3) endPico(S.pk.target, Math.max(0, S.dist - S.pk.d0));
         if (S.mode === 'time' && !S.hit && S.moving >= S.target * 60) { S.hit = true; beep(990, .3, 3); Voice.say(`Meta de ${S.target} minutos concluída!`); toast('Meta de tempo concluída!', 'trophy'); }
         if (runPrefs().auto && S.lastMove && n - S.lastMove > 10000) { S.state = 'auto'; $t('#rl-ap').hidden = false; Voice.say('Pausa automática'); }
-        upd(); persist(); liveNote(); } }, 500);
+        if (vis) upd(); else targetUI(); persist(); liveNote(); } }, 500);
     // Ao voltar de tela bloqueada/app em segundo plano: reativa a tela ligada, não marca pausa automática por engano
     // e busca a posição atual para ligar o trecho perdido (o navegador não roda GPS com a tela bloqueada).
     const onVis = async () => { if (document.visibilityState !== 'visible' || !el.isConnected) return; if (S.state === 'run' || S.state === 'auto' || S.state === 'pause') { try { lock = await keepAwake(); } catch (e) {} }
@@ -303,12 +305,10 @@ Screens.runLive = {
       $t('#rl-lockb').onclick = () => { const ov = document.createElement('div'); ov.className = 'rl-lock'; ov.innerHTML = `<div>${icon('lock', 26)}<b>Toques bloqueados</b><span>Segure para desbloquear</span><button class="hold-btn btn btn-white"><span class="fill"></span><span style="position:relative">Segure</span></button></div>`; el.appendChild(ov); const hb = $('button', ov), f = $('.fill', hb); let an;
         hb.addEventListener('pointerdown', () => { an = A(f, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 700, easing: 'linear' }); an.finished.then(() => { if (!an._c) ov.remove(); }).catch(() => {}); }); const up = () => { if (an && an.playState === 'running') { an._c = true; an.cancel(); } }; hb.addEventListener('pointerup', up); hb.addEventListener('pointerleave', up); }; };
     const paused = () => { tick(); S.state = 'pause'; haptic(12); S.last = null; persist(true); setTimeout(() => liveNote(true), 50); Voice.say('Corrida pausada'); $t('#rl-ap').hidden = true;
-      ctrl.innerHTML = `<div class="rl-btns"><button class="icon-btn rl-sq" id="rl-trash" aria-label="Descartar corrida">${icon('trash', 19)}</button><button class="rl-pause play" id="rl-resume" aria-label="Retomar">${icon('play', 32)}</button><button class="rl-hold hold-btn" id="rl-finish" aria-label="Segure para finalizar"><span class="fill"></span><span style="position:relative">${icon('stop', 20)}</span></button></div><p class="rl-tip">Segure o quadrado para finalizar</p>`;
+      ctrl.innerHTML = `<div class="rl-btns"><button class="icon-btn rl-sq" id="rl-trash" aria-label="Descartar corrida">${icon('trash', 19)}</button><button class="rl-pause play" id="rl-resume" aria-label="Retomar">${icon('play', 32)}</button><button class="rl-fin" id="rl-finish">${icon('flag', 18, 2.2)}Finalizar</button></div><p class="rl-tip">Pausado · toque em Finalizar para ver o resumo e salvar</p>`;
       $t('#rl-resume').onclick = () => { S.state = 'run'; S.lastT = Date.now(); S.lastMove = Date.now(); running(); Voice.say('Retomando'); liveNote(true); };
       $t('#rl-trash').onclick = async () => { if (await confirmDialog('Descartar corrida?', 'O percurso gravado não será salvo.', 'Descartar', true)) { clearSaved(); el._cleanup(); Nav.back(); } };
-      const fb = $t('#rl-finish'), fill = $('.fill', fb); let ha;
-      fb.addEventListener('pointerdown', () => { ha = A(fill, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: Motion.reduced ? 1 : 800, easing: 'linear' }); ha.finished.then(() => { if (!ha._c) done(); }).catch(() => {}); });
-      const up = () => { if (ha && ha.playState === 'running') { ha._c = true; ha.cancel(); toast('Segure para finalizar', 'stop'); } }; fb.addEventListener('pointerup', up); fb.addEventListener('pointerleave', up); fb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); done(); } }); };
+      $t('#rl-finish').onclick = () => { haptic([10, 30, 10]); done(); }; };
     const start = async () => { Compass.start();
       if (resume) { Object.assign(S, { picos: [], pk: null }, saved, { state: 'pause', last: null }); resume = false; if (map) (S.picos || []).forEach(pk => pkLines.push(L.polyline(pk.route, { color: pkColor(pk.n), weight: 7 }).addTo(map))); if (map && S.pk) pkLive = L.polyline(S.pts.slice(Math.max(0, S.pk.i0)), { color: pkColor(S.pk.n), weight: 7 }).addTo(map); if (line && S.pts.length) { line.setLatLngs(S.pts); try { map.fitBounds(line.getBounds(), { padding: [40, 40] }); } catch (e) {} } upd(); lock = await keepAwake(); paused(); toast('Corrida retomada — toque em continuar', 'play'); return; }
       Voice.say(' '); const cn = document.createElement('div'); cn.className = 'rl-count'; cn.innerHTML = `<b class="num">3</b>`; el.appendChild(cn);
@@ -325,7 +325,7 @@ Screens.runLive = {
       (w, close) => w.addEventListener('click', e => { const s = e.target.closest('[data-rp]'); if (s) { const v = s.getAttribute('aria-checked') !== 'true'; s.setAttribute('aria-checked', v); setRunPrefs({ [s.dataset.rp]: v }); if (s.dataset.rp === 'voice' && v) Voice.say('Voz ligada'); }
         if (e.target.closest('[data-rmode]')) { close(); customRunSheet(() => { Object.assign(S, { mode: runPick.mode, target: runPick.target, plan: runPick.mode === 'int' ? intervalPlan(runPick) : null }); waitUI(); targetUI(); }); } }), { label: 'Ajustes' }); };
     $t('#rl-close').onclick = async () => { if (S.state === 'wait') { el._cleanup(); return Nav.back(); } if (S.dist < 10) { if (await confirmDialog('Sair da corrida?', 'Ainda não há percurso gravado.', 'Sair', true)) { clearSaved(); el._cleanup(); Nav.back(); } return; }
-      if (S.state === 'run' || S.state === 'auto') paused(); toast('Pause e segure o quadrado para finalizar, ou descarte', 'stop'); };
+      if (S.state === 'run' || S.state === 'auto') paused(); toast('Toque em Finalizar para salvar, ou na lixeira para descartar', 'flag'); };
     $t('#rl-cmp').onclick = async () => { if (!headUp) { const ok = await Compass.start(); if (!ok) return toast('Permita o acesso aos sensores de movimento para usar a bússola', 'x'); setTimeout(() => { if (headUp && Compass.h == null) toast('Sem leitura da bússola — movimente o celular em forma de 8 para calibrar', 'pin'); }, 3000); headUp = true; follow = true; $t('#rl-rec').classList.remove('on'); map && map.dragging.disable(); const c = fix || S.pts[S.pts.length - 1]; if (map && c) map.setView(c, Math.max(map.getZoom(), 17)); toast('Mapa gira para onde o celular aponta', 'pin'); }
       else { headUp = false; map && map.dragging.enable(); toast('Norte para cima', 'pin'); } applyRot(); haptic(6); };
     $t('#rl-rec').onclick = () => { follow = true; $t('#rl-rec').classList.remove('on'); const c = fix || (S.pts.length ? S.pts[S.pts.length - 1] : null); if (map && c) map.setView(c, Math.max(map.getZoom(), 17), { animate: true }); haptic(5); };
@@ -339,10 +339,33 @@ const runTitle = t => { const h = new Date(t || Date.now()).getHours(); return h
 /* ============================================================
    Resumo da corrida (novo) e detalhe (salva)
    ============================================================ */
+/* Foto do post: imagem escurecida, percurso semitransparente por cima e a marca no canto */
+async function photoWithRoute(src, route, color = RUN_C) {
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  const W = 1080, H = Math.round(W * Math.min(1.35, Math.max(.75, im.height / im.width))); const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const sc = Math.max(W / im.width, H / im.height); g.drawImage(im, (W - im.width * sc) / 2, (H - im.height * sc) / 2, im.width * sc, im.height * sc);
+  g.fillStyle = 'rgba(0,0,0,.42)'; g.fillRect(0, 0, W, H);
+  const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, 'rgba(0,0,0,.25)'); gr.addColorStop(.5, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.55)'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  if (route && route.length > 1) {
+    const lat0 = route.reduce((a, p) => a + p[0], 0) / route.length; const kx = Math.cos(lat0 * Math.PI / 180);
+    const P = route.map(([la, lo]) => [lo * kx, -la]); const xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys); const pad = W * .14;
+    const s = Math.min((W - pad * 2) / Math.max(1e-9, maxX - minX), (H - pad * 2) / Math.max(1e-9, maxY - minY)); const ox = (W - (maxX - minX) * s) / 2, oy = (H - (maxY - minY) * s) / 2;
+    const pts = P.map(([x, y]) => [ox + (x - minX) * s, oy + (y - minY) * s]);
+    const path = () => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); };
+    g.lineJoin = 'round'; g.lineCap = 'round';
+    g.save(); g.shadowColor = color; g.shadowBlur = 28; g.globalAlpha = .55; g.strokeStyle = color; g.lineWidth = 16; path(); g.stroke(); g.restore();
+    g.save(); g.globalAlpha = .82; g.strokeStyle = '#ffffff'; g.lineWidth = 7; path(); g.stroke(); g.restore();
+    const dotAt = ([x, y], f) => { g.beginPath(); g.arc(x, y, 13, 0, Math.PI * 2); g.fillStyle = f; g.fill(); g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke(); };
+    dotAt(pts[0], '#ffffff'); dotAt(pts[pts.length - 1], color);
+  }
+  try { const logo = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'photos/brand/logo.png'; }); const lw = 200, lh = lw * logo.height / logo.width; g.globalAlpha = .9; g.drawImage(logo, W - lw - 48, H - lh - 44, lw, lh); g.globalAlpha = 1; } catch (e) {}
+  return c.toDataURL('image/jpeg', .82);
+}
 function runMap(box, route, color, picos) {
   if (!box || !route || route.length < 2) return null;
   if (!window.L) { box.innerHTML = routeSVG(route, { color }); return null; }
-  try { const m = L.map(box, { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false, tap: false });
+  try { const m = L.map(box, { preferCanvas: true, fadeAnimation: false, zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false, tap: false });
     m.attributionControl.setPrefix(''); baseTiles(m);
     const pl = L.polyline(route, { color, weight: 5, opacity: 1, lineCap: 'round' }).addTo(m);
     L.circleMarker(route[0], { radius: 6, color: '#0B0B0B', weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(m); L.circleMarker(route[route.length - 1], { radius: 6, color: '#0B0B0B', weight: 3, fillColor: color, fillOpacity: 1 }).addTo(m);
@@ -364,12 +387,13 @@ function runBody(a, editable) {
   return `<div class="rx-sum-map" id="rs-map"></div>
     <div class="pad page" style="max-width:760px;position:relative">
       <div class="rx-k" style="margin-top:18px">${new Date(a.startedAt).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })} · ${new Date(a.startedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
+ ${editable ? `<div id="rs-prev"></div>` : ''}
       ${editable ? `<input class="rx-title" id="rs-title" value="${esc(a.title || runTitle(a.startedAt))}" maxlength="60" aria-label="Título">` : `<h1 class="display" style="font-size:30px;margin:6px 0 0">${esc(a.title || 'Corrida')}</h1>`}
       ${prs.length ? `<div class="rx-prs">${prs.map(p => `<span>${icon('medal', 13, 2.4)}${p.l}${p.t ? ' · ' + hms(p.t) : ''}</span>`).join('')}</div>` : ''}
       <div class="rx-stats">${stat(km2(a.distance), `km · ${mStr(a.distance)}`)}${stat(hms(a.elapsed || a.duration), 'tempo total')}${stat(hms(a.duration), 'em movimento')}${a.elapsed && a.elapsed - a.duration >= 5 ? stat(hms(a.elapsed - a.duration), 'parado') : ''}${stat(isRun ? paceOf(a.duration, a.distance) : fmt(a.distance / a.duration * 3.6, 1), isRun ? 'pace /km' : 'km/h')}${stat(a.elev != null ? Math.round(a.elev) + ' m' : '—', 'subida')}</div>
       ${a.mode && a.mode !== 'free' ? `<div class="rx-modebadge">${icon('flag', 14)}${a.mode === 'dist' ? `Meta de ${fmt(a.target, a.target % 1 ? 1 : 0)} km ${a.distance >= a.target * 1000 ? 'concluída' : 'não alcançada'}` : a.mode === 'time' ? `Meta de ${a.target} min ${a.duration >= a.target * 60 ? 'concluída' : 'não alcançada'}` : 'Treino intervalado'}</div>` : ''}
       ${(a.picos || []).length ? `<div class="wsec"><h2>Picos</h2><span class="muted small">${a.picos.length} ${a.picos.length === 1 ? 'trecho' : 'trechos'} · toque para ver no mapa</span></div><div class="stack" style="gap:10px">${a.picos.map((p, i) => { const c = PK_C[(p.n - 1) % PK_C.length]; const best = p.kind !== 'free' && !p.early ? bestPico(p.kind, p.target, a.id) : null; const pr = p.kind !== 'free' && !p.early && (!best || (p.kind === 'dist' ? p.t <= best.p.t : p.dist >= best.p.dist));
-          return `<button class="rx-pico press" data-pkfocus="${i}" style="--pc:${c}"><div class="rx-pico-map">${p.route && p.route.length > 1 ? routeSVG(p.route, { color: c, pad: 8 }) : icon('bolt', 18)}</div><div style="flex:1;min-width:0;text-align:left"><div class="h3">Pico ${p.n} · ${pkName(p)}${pr && best ? ' <span class="rx-tag" style="background:rgba(212,255,58,.16)">recorde</span>' : ''}${p.early ? ' <span class="rx-tag" style="color:#FFC23D;background:rgba(255,194,61,.14)">encerrado antes</span>' : ''}</div>
+          return `<button class="rx-pico press" data-pkfocus="${i}" style="--pc:${c}"><div class="rx-pico-map">${p.route && p.route.length > 1 ? routeSVG(p.route, { color: c, pad: 8 }) : icon('bolt', 18)}</div><div style="flex:1;min-width:0;text-align:left"><div class="h3">Pico ${p.n} · ${pkName(p)}${pr && best ? ' <span class="rx-tag" style="background:rgba(110,231,183,.16)">recorde</span>' : ''}${p.early ? ' <span class="rx-tag" style="color:#FFC23D;background:rgba(255,194,61,.14)">encerrado antes</span>' : ''}</div>
             <div class="rx-pico-st"><div><b class="num">${hms(p.t)}</b><span>tempo</span></div><div><b class="num">${mStr(p.dist)}</b><span>distância</span></div><div><b class="num">${pkPace(p, isRun)}</b><span>${isRun ? 'pace' : 'velocidade'}</span></div></div>${best && !pr ? `<div class="muted small" style="margin-top:6px">Seu melhor ${pkName(p)}: ${p.kind === 'dist' ? hms(best.p.t) : mStr(best.p.dist)} · ${shortDate(best.a.startedAt)}</div>` : ''}</div></button>`; }).join('')}</div>` : ''}
       ${(a.splits || []).length ? `<div class="wsec"><h2>Parciais</h2><span class="muted small">${isRun ? 'pace por km' : 'tempo por km'}</span></div>${splitsHTML(a)}` : ''}
       ${effs.length ? `<div class="wsec"><h2>Melhores trechos</h2></div><div class="rx-effs">${effs.map(([l, t]) => `<div><span>${l}</span><b class="num">${hms(t)}</b></div>`).join('')}</div>` : ''}
@@ -398,7 +422,13 @@ Screens.runSummary = {
     const r = $('#rpe', el); if (r) { const upd = () => { diff = +r.value; const z = ZN.filter(x => diff >= x[0]).pop(); $('#rpe-v', el).textContent = diff; $('#rpe-v', el).style.color = z[2]; $('#rpe-z', el).textContent = z[1]; }; r.oninput = () => { upd(); haptic(3); }; upd(); }
     el.addEventListener('click', e => { const s = e.target.closest('[data-shoe]'); if (s) { shoeId = s.dataset.shoe || null; $$('[data-shoe]', el).forEach(x => x.classList.toggle('on', x === s)); }
       if (e.target.closest('[data-shoes2]')) shoesSheet(() => { const box = $('.rx-scope', el); const y = box.scrollTop; const t = $('#rs-title', el).value, n = $('#rs-txt', el).value; box.innerHTML = `<canvas id="rs-conf" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"></canvas>` + runBody({ ...act, shoeId: shoeId === null ? undefined : shoeId }, true); mm = runMap($('#rs-map', el), act.route, color, act.picos); $('#rs-title', el).value = t; $('#rs-txt', el).value = n; box.scrollTop = y; const r2 = $('#rpe', el); r2.value = diff; r2.oninput = () => { diff = +r2.value; const z = ZN.filter(x => diff >= x[0]).pop(); $('#rpe-v', el).textContent = diff; $('#rpe-v', el).style.color = z[2]; $('#rpe-z', el).textContent = z[1]; }; r2.oninput(); shoeId = shoeId || (defaultShoe() || {}).id || null; }); });
-    $('#rs-photo', el).onclick = async () => { const d = await chooseImage(1280, .74); if (d) { img = d; toast('Foto adicionada ao post', 'camera'); $('#rs-photo', el).classList.add('on'); } };
+    let raw = null;
+    const drawPrev = async () => { const box = $('#rs-prev', el); if (!raw) { box.innerHTML = ''; img = null; return; } box.innerHTML = '<div class="rx-photo-load"><div class="spinner"></div></div>';
+      img = await photoWithRoute(raw, act.route, act.sport === 'corrida' ? RUN_C : SPORTS[act.sport].c);
+      box.innerHTML = `<div class="rx-photo"><img src="${img}" alt="Foto com o percurso"><div class="rx-photo-bar"><button class="chip sm" data-rsphoto>${icon('camera', 14)}Trocar foto</button><button class="chip sm" data-rsnophoto>${icon('x', 14)}Remover</button></div></div>`; };
+    const pick = async () => { const d = await chooseImage(1600, .86); if (!d) return; raw = d; $('#rs-photo', el).classList.add('on'); await drawPrev(); const b = $('#rs-prev', el); b && b.scrollIntoView({ behavior: Motion.reduced ? 'auto' : 'smooth', block: 'center' }); };
+    $('#rs-photo', el).onclick = pick;
+    el.addEventListener('click', e => { if (e.target.closest('[data-rsphoto]')) pick(); if (e.target.closest('[data-rsnophoto]')) { raw = null; $('#rs-photo', el).classList.remove('on'); drawPrev(); } });
     const save = async publish => { const btns = $$('#rs-post,#rs-save', el); btns.forEach(b => b.disabled = true);
       try { const notes = $('#rs-txt', el).value.trim(); const a = await API.addActivity({ ...act, title: $('#rs-title', el).value.trim() || act.title, difficulty: diff, notes: notes || null, shoeId: shoeId || null, prCount: prs.length });
         if (publish) { const hide = API.me.privacy && API.me.privacy.hideRouteEnds; await API.createPost({ sport: a.sport, text: notes, image: img, activity: { id: a.id, title: a.title, stats: publicStats(a), route: a.route ? downsample(hide ? trimRoute(a.route) : a.route, 160) : null, pr: prs.length > 0 } }); }
