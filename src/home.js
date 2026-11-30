@@ -98,7 +98,7 @@ function worldShell(id) {
   const sp = SPORTS[id]; setAccent(id); const mine = mySports().includes(id) ? mySports() : [id, ...mySports()]; const S = SS(id);
   return `<div class="world w-${id}" data-world="${id}">
     <div class="wtop"><button class="icon-btn glass" data-back aria-label="Voltar">${icon('back', 20, 2)}</button>
-      <div class="wswitch glass" role="tablist" aria-label="Seus espaços">${mine.map(s => `<button class="wsw ${s === id ? 'on' : ''}" role="tab" aria-selected="${s === id}" data-wsw="${s}"><img src="${photo(s, 0, true)}" alt=""><span>${SPORTS[s].name}</span></button>`).join('')}</div></div>
+      <div class="wswitch glass" role="tablist" aria-label="Seus espaços">${mine.map(s => `<button class="wsw ${s === id ? 'on' : ''}" role="tab" aria-selected="${s === id}" data-wsw="${s}"><img src="${photo(s, 0, true)}" alt=""><span>${SPORTS[s].name}</span></button>`).join('')}</div><button class="icon-btn glass wcov" data-cover="${id}" aria-label="Alterar capa deste espaço" title="Alterar capa">${icon('camera', 18)}</button></div>
     <div class="scroll wscroll"><div class="wpage">${WORLD[id](sp, S)}${worldExtras(id, S)}</div></div>
     <div class="wcta">${WCTA[id]()}</div></div>`;
 }

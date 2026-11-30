@@ -12,14 +12,34 @@ const RUN_MODES = { free: 'Livre', dist: 'Distância', time: 'Tempo', int: 'Inte
 const runPrefs = () => ({ voice: true, auto: true, ...(Store.get().runPrefs || {}) });
 const setRunPrefs = p => Store.set({ runPrefs: { ...runPrefs(), ...p } });
 
-/* ---------- mapa base sem chave de API: OpenStreetMap escurecido; se falhar, Esri ---------- */
-function baseTiles(m) {
-  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', className: 'rx-tiles' });
+/* ---------- mapa base sem chave de API ----------
+   1º: mapa vetorial (OpenFreeMap, estilo escuro) desenhado pelo MapLibre — nítido em qualquer tela;
+   se não carregar (sem WebGL, rede), cai para imagens do OpenStreetMap escurecidas e, por último, Esri. */
+let _vecP = null;
+const loadVec = () => _vecP || (_vecP = new Promise((res, rej) => {
+  if (window.maplibregl && L.maplibreGL) return res();
+  const add = (tag, attrs) => new Promise((r, j) => { const e = document.createElement(tag); Object.assign(e, attrs); e.onload = r; e.onerror = j; document.head.appendChild(e); });
+  add('link', { rel: 'stylesheet', href: 'vendor/maplibre-gl.css' }).catch(() => {});
+  const t = setTimeout(() => rej(new Error('timeout')), 9000);
+  add('script', { src: 'vendor/maplibre-gl.js' }).then(() => add('script', { src: 'vendor/leaflet-maplibre-gl.js' })).then(() => { clearTimeout(t); window.maplibregl && L.maplibreGL ? res() : rej(new Error('no gl')); }, e => { clearTimeout(t); rej(e); });
+}).catch(e => { _vecP = null; throw e; }));
+function rasterTiles(m) {
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', className: 'rx-tiles', detectRetina: false });
   let errs = 0, swapped = false;
   osm.on('tileerror', () => { if (swapped || ++errs < 3) return; swapped = true; m.removeLayer(osm);
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Mapa © Esri', className: 'rx-tiles' }).addTo(m); });
-  osm.on('tileload', () => { errs = 0; });
-  osm.addTo(m); return osm;
+  osm.on('tileload', () => { errs = 0; }); osm.addTo(m); return osm;
+}
+function baseTiles(m) {
+  let settled = false; const fallback = () => { if (settled) return; settled = true; try { rasterTiles(m); } catch (e) {} };
+  const hasGL = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } })();
+  if (!hasGL) { fallback(); return; }
+  loadVec().then(() => { if (settled) return; let gl;
+    try { gl = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/dark', attribution: '© OpenFreeMap © OpenMapTiles © OpenStreetMap', interactive: false, pixelRatio: Math.min(3, window.devicePixelRatio || 1) }).addTo(m); } catch (e) { fallback(); return; }
+    let ok = false; const mm = gl.getMaplibreMap && gl.getMaplibreMap();
+    if (mm) { mm.once('load', () => { ok = true; settled = true; }); mm.on('error', () => { if (!ok) { try { m.removeLayer(gl); } catch (e) {} fallback(); } }); }
+    setTimeout(() => { if (!ok && !settled) { try { m.removeLayer(gl); } catch (e) {} fallback(); } }, 9000);
+  }).catch(fallback);
 }
 
 /* ---------- bússola (direção para onde o celular aponta) ---------- */
@@ -425,10 +445,10 @@ Screens.runSummary = {
     let raw = null;
     const drawPrev = async () => { const box = $('#rs-prev', el); if (!raw) { box.innerHTML = ''; img = null; return; } box.innerHTML = '<div class="rx-photo-load"><div class="spinner"></div></div>';
       img = await photoWithRoute(raw, act.route, act.sport === 'corrida' ? RUN_C : SPORTS[act.sport].c);
-      box.innerHTML = `<div class="rx-photo"><img src="${img}" alt="Foto com o percurso"><div class="rx-photo-bar"><button class="chip sm" data-rsphoto>${icon('camera', 14)}Trocar foto</button><button class="chip sm" data-rsnophoto>${icon('x', 14)}Remover</button></div></div>`; };
-    const pick = async () => { const d = await chooseImage(1600, .86); if (!d) return; raw = d; $('#rs-photo', el).classList.add('on'); await drawPrev(); const b = $('#rs-prev', el); b && b.scrollIntoView({ behavior: Motion.reduced ? 'auto' : 'smooth', block: 'center' }); };
-    $('#rs-photo', el).onclick = pick;
-    el.addEventListener('click', e => { if (e.target.closest('[data-rsphoto]')) pick(); if (e.target.closest('[data-rsnophoto]')) { raw = null; $('#rs-photo', el).classList.remove('on'); drawPrev(); } });
+      box.innerHTML = `<div class="rx-photo"><img src="${img}" alt="Foto com o percurso"><div class="rx-photo-bar"><button class="chip sm" data-rsadj>${icon('expand', 14)}Ajustar</button><button class="chip sm" data-rsphoto>${icon('camera', 14)}Trocar</button><button class="chip sm" data-rsnophoto>${icon('x', 14)}Remover</button></div></div>`; };
+    let orig = null; const pick = async (again) => { const o = again && orig ? orig : await chooseImage(2000, .9); if (!o) return; const d = await imageCropper(o, { aspect: 4 / 5, title: 'Enquadrar foto', out: 1080, hint: 'Arraste e dê zoom — o percurso será desenhado por cima' }); if (!d) return; orig = o; raw = d; $('#rs-photo', el).classList.add('on'); await drawPrev(); const b = $('#rs-prev', el); b && b.scrollIntoView({ behavior: Motion.reduced ? 'auto' : 'smooth', block: 'center' }); };
+    $('#rs-photo', el).onclick = () => pick();
+    el.addEventListener('click', e => { if (e.target.closest('[data-rsphoto]')) pick(); if (e.target.closest('[data-rsadj]')) pick(true); if (e.target.closest('[data-rsnophoto]')) { raw = null; $('#rs-photo', el).classList.remove('on'); drawPrev(); } });
     const save = async publish => { const btns = $$('#rs-post,#rs-save', el); btns.forEach(b => b.disabled = true);
       try { const notes = $('#rs-txt', el).value.trim(); const a = await API.addActivity({ ...act, title: $('#rs-title', el).value.trim() || act.title, difficulty: diff, notes: notes || null, shoeId: shoeId || null, prCount: prs.length });
         if (publish) { const hide = API.me.privacy && API.me.privacy.hideRouteEnds; await API.createPost({ sport: a.sport, text: notes, image: img, activity: { id: a.id, title: a.title, stats: publicStats(a), route: a.route ? downsample(hide ? trimRoute(a.route) : a.route, 160) : null, pr: prs.length > 0 } }); }

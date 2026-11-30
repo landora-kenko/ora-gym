@@ -288,7 +288,7 @@ const Sheet = {
       if (w._closing) return; w._closing = true;
       A(bd, [{ opacity: 1 }, { opacity: 0 }], { duration: 260 });
       const cur = getComputedStyle(sh).transform;
-      A(sh, [{ transform: cur === 'none' ? 'none' : cur }, { transform: 'translateY(105%)' }], { duration: 320, easing: 'in' }).finished.then(() => { w.remove(); opts.onClose && opts.onClose(); });
+      let gone = false; const done = () => { if (gone) return; gone = true; w.remove(); opts.onClose && opts.onClose(); }; A(sh, [{ transform: cur === 'none' ? 'none' : cur }, { transform: 'translateY(105%)' }], { duration: 320, easing: 'in' }).finished.then(done, done); setTimeout(done, 700);
     };
     bd.addEventListener('click', close);
     const onKey = e => { if (e.key === 'Escape' && document.body.contains(w) && $$('.sheet-wrap').pop() === w) { e.stopPropagation(); close(); } }; document.addEventListener('keydown', onKey); const _rm = w.remove.bind(w); w.remove = () => { document.removeEventListener('keydown', onKey); _rm(); };

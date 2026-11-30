@@ -50,12 +50,13 @@ function sportArt(id, c) {
 function scene(slot, sportId, opts = {}) {
   const sp = SPORTS[sportId] || SPORTS.musculacao; const c = sp.c;
   const idx = opts.i || 0;
-  const src = opts.src || Photos.url(slot) || photo(sportId, idx, opts.sm);
+  const cv = !opts.src && typeof coverSrc === 'function' ? coverSrc(slot) : null;
+  const src = opts.src || cv || Photos.url(slot) || photo(sportId, idx, opts.sm);
   const nm = (PH[sportId] || [])[idx % ((PH[sportId] || [1]).length)];
-  const pos = opts.pos || PHOTO_POS[nm] || 'center 30%';
+  const pos = cv ? 'center' : opts.pos || PHOTO_POS[nm] || 'center 30%';
   const word = opts.word || '';
   return `<div class="scene has-photo" style="--sc:${c}" data-slot="${slot}">
-    <img class="scene-photo" src="${src}" alt="" loading="${opts.eager ? 'eager' : 'lazy'}" decoding="async" style="--pos:${pos};${opts.filter ? 'filter:' + opts.filter : ''}">
+    <img class="scene-photo${cv ? ' is-cover' : ''}" src="${src}" alt="" loading="${opts.eager ? 'eager' : 'lazy'}" decoding="async" style="--pos:${pos};${opts.filter ? 'filter:' + opts.filter : ''}">
     ${word ? `<div class="scene-word" aria-hidden="true" style="${opts.wordStyle || ''}">${word}</div>` : ''}
     ${opts.grade === false ? '' : '<div class="scene-grade"></div><div class="scene-rim"></div>'}<div class="scene-grain"></div><div class="scene-fade" style="${opts.fade || ''}"></div>
   </div>`;

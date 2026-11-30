@@ -7,6 +7,10 @@ def mini(code, loader):
         r = subprocess.run([ESB, '--minify', f'--loader={loader}', '--target=es2020,safari14', '--legal-comments=none'], input=code.encode(), capture_output=True, timeout=60)
         return r.stdout.decode() if r.returncode == 0 and r.stdout else code
     except Exception: return code
+# mapa vetorial (nítido em qualquer tela): MapLibre servido junto com o site
+os.makedirs('docs/vendor', exist_ok=True)
+for src, dst in [('node_modules/maplibre-gl/dist/maplibre-gl.js', 'docs/vendor/maplibre-gl.js'), ('node_modules/maplibre-gl/dist/maplibre-gl.css', 'docs/vendor/maplibre-gl.css'), ('node_modules/@maplibre/maplibre-gl-leaflet/dist/leaflet-maplibre-gl.js', 'docs/vendor/leaflet-maplibre-gl.js')]:
+    if os.path.exists(src): shutil.copyfile(src, dst)
 h=open('index.dev.html').read()
 h=h.replace('<link rel="stylesheet" href="src/styles.css">','<style>\n'+mini(open('src/styles.css').read(),'css')+'\n</style>')
 def rep(m): return '<script>\n'+mini(open(m.group(1)).read(),'js')+'\n</script>'

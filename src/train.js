@@ -184,7 +184,7 @@ Screens.summary = {
   },
   mount(el, { act }) {
     haptic([20, 60, 20]); confetti($('#sm-conf', el), act.prs && act.prs.length ? 80 : 36); let img = null;
-    $('#sm-photo', el).onclick = async () => { const d = await chooseImage(1280, .74); if (!d) return; img = d; $('#sm-prev', el).innerHTML = `<img src="${d}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:20px">`; };
+    $('#sm-photo', el).onclick = async () => { const r0 = await pickAndCrop({ aspect: 4 / 5, title: 'Enquadrar foto', out: 1080 }); const d = r0 && r0.out; if (!d) return; img = d; $('#sm-prev', el).innerHTML = `<img src="${d}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:20px">`; };
     const save = async publish => { const btns = $$('#sm-post,#sm-save', el); btns.forEach(b => b.disabled = true);
       try { const a = await API.addActivity({ ...act, title: $('#sm-title', el).value.trim() || act.title, prs: undefined, prCount: act.prs ? act.prs.length : 0 });
         if (publish) { const hide = API.me.privacy && API.me.privacy.hideRouteEnds; await API.createPost({ sport: a.sport, text: $('#sm-txt', el).value.trim(), image: img, activity: { id: a.id, title: a.title, stats: publicStats(a), route: a.route ? downsample(hide ? trimRoute(a.route) : a.route, 120) : null, pr: !!(act.prs && act.prs.length) } }); }

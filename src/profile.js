@@ -11,7 +11,7 @@ Screens.profile = {
     return `<div class="scroll"><div class="pf-hero" style="position:relative;height:500px">
       <div class="hero-stack" style="position:absolute;inset:0" data-e="0" data-ek="zoom">${scene('profile', main, { pos: 'center 15%' })}</div>
       <div class="between" style="position:absolute;left:20px;right:20px;top:calc(var(--safe-top) + 4px)"><div class="m-only" data-e="1" data-ek="fade">${brandLockup(22)}</div><span class="d-only"></span>
-        <button class="icon-btn glass" aria-label="Configurações" data-push="settings" data-e="1" data-ek="fade">${icon('settings', 20)}</button></div>
+        <div class="row" style="gap:8px" data-e="1" data-ek="fade"><button class="icon-btn glass" aria-label="Alterar capa do perfil" title="Alterar capa" data-cover="profile">${icon('camera', 19)}</button><button class="icon-btn glass" aria-label="Configurações" data-push="settings">${icon('settings', 20)}</button></div></div>
       <div class="page" style="position:absolute;left:0;right:0;bottom:22px;padding:0 20px">
         <div class="row" style="gap:14px;margin-bottom:14px" data-e="2">${meAv('lg')}<div><div class="row" style="gap:6px"><span class="tag">${me.private ? icon('lock', 12, 2) + 'Privado' : 'Público'}</span><span class="tag neon">${esc(me.level || 'Intermediário')}</span></div><div class="muted small" style="margin-top:8px">@${esc(me.handle)}</div></div></div>
         <h1 class="display pf-name" style="font-size:clamp(30px,10.5vw,43px);margin:0 0 18px">${esc(me.name)}</h1>
@@ -65,7 +65,7 @@ function editProfileSheet() {
     <button class="btn btn-white btn-block" data-ep>Salvar</button></div>`,
     (w, close) => { mountSeg($('.seg', w), b => lvl = b.dataset.eplvl); hydrateImages(w);
       w.addEventListener('click', async e => {
-        if (e.target.closest('[data-av]')) { const d = await chooseImage(480, .82); if (d) { avatarData = d; const av = $('.ep-av .av', w); av.style.backgroundImage = `url("${d}")`; av.style.backgroundSize = 'cover'; av.textContent = ''; } }
+        if (e.target.closest('[data-av]')) { const r0 = await pickAndCrop({ aspect: 1, round: true, title: 'Ajustar foto de perfil', out: 480 }); const d = r0 && r0.out; if (d) { avatarData = d; const av = $('.ep-av .av', w); av.style.backgroundImage = `url("${d}")`; av.style.backgroundSize = 'cover'; av.textContent = ''; } }
         const s = e.target.closest('[data-ep]'); if (s) { const name = $('#ep-n', w).value.trim(); if (name.length < 2) return toast('Informe seu nome', 'x'); s.disabled = true; s.textContent = 'Salvando…';
           try { const patch = { name, handle: $('#ep-h', w).value.replace(/^@/, '').trim(), bio: $('#ep-b', w).value.trim(), level: lvl };
             if (avatarData) { const old = API.me.avatar; patch.avatar = await API.putImage(avatarData); if (old) API.removeImage && API.removeImage(old).catch(() => {}); }

@@ -68,7 +68,7 @@ const Nav = {
     if (location.hash !== '#' + tab) history.replaceState(null, '', location.pathname + location.search + '#' + tab);
     document.title = `${TABS.find(t => t[0] === tab)[1]} · OraGym`;
   },
-  refresh() { const el = $('#pane').lastElementChild; if (!el) return; const sc = Screens[this.tab]; const y = ($('.scroll', el) || {}).scrollTop || 0; el.innerHTML = sc.render({}); el._postsWired = false; sc.mount && sc.mount(el, {}); Motion.enter(el, 0, 30); const s2 = $('.scroll', el); if (s2) s2.scrollTop = y; if (this.side.innerHTML) this.buildSide(); },
+  refresh() { const old = $('#pane').lastElementChild; if (!old) return; const el = old.cloneNode(false); old.replaceWith(el); /* novo nó: não acumula ouvintes de clique a cada atualização */ const sc = Screens[this.tab]; const y = ($('.scroll', old) || {}).scrollTop || 0; el.innerHTML = sc.render({}); el._postsWired = false; sc.mount && sc.mount(el, {}); Motion.enter(el, 0, 30); const s2 = $('.scroll', el); if (s2) s2.scrollTop = y; if (this.side.innerHTML) this.buildSide(); },
   push(id, params = {}, opts = {}) {
     const sc = Screens[id]; if (!sc) return; const el = document.createElement('div'); el.className = 'layer'; el.dataset.screen = id;
     el.innerHTML = sc.render(params); this.stage.appendChild(el);
@@ -180,7 +180,9 @@ function setupNeeded(mode) {
     const my = ++seq;
     if (!u) { leaveApp(); unsplash(); startAuth(first); first = false; return; }
     splash();
-    try { const me = await API.loadSession(u); if (my !== seq) return; unsplash(); first = false;
+    try { const me = await API.loadSession(u); if (my !== seq) return;
+      if (!me._new && window.loadCovers) { let done = false; const lc = loadCovers().then(() => { if (done && my === seq) Nav.refresh(); done = true; }, () => {}); await Promise.race([lc, new Promise(r => setTimeout(r, 2500))]); done = true; }
+      unsplash(); first = false;
       if (me._new) startSetup(); else enterApp();
     } catch (x) { if (my !== seq) return; splash(errMsg(x)); const s = $('.boot'); s.insertAdjacentHTML('beforeend', `<div style="position:absolute;bottom:40px;left:0;right:0;text-align:center"><button class="btn btn-white btn-sm" onclick="location.reload()">Tentar de novo</button> <button class="btn btn-ghost btn-sm" id="boot-out">Sair</button></div>`); $('#boot-out').onclick = () => API.auth.signOut(); }
   });

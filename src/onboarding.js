@@ -114,7 +114,7 @@ function startSetup() {
       <div class="field" data-e="4"><label for="sp-handle">Usuário</label><div class="row" style="gap:0"><span class="input" style="width:auto;border-radius:16px 0 0 16px;border-right:0;display:flex;align-items:center;color:var(--mute)">@</span><input class="input" id="sp-handle" style="flex:1;border-radius:0 16px 16px 0" value="${esc(draft.handle)}" autocomplete="username"></div></div>
       <p class="ob-err small" role="alert" style="color:#FF6B76;margin:0"></p></div>
       <div style="position:absolute;left:20px;right:20px;bottom:26px" data-e="8"><button class="btn btn-white btn-block ob-next">Continuar</button></div>`, { dir, dots: [2, 4], back: () => goalsStep(-1) });
-    $('.ob-photo', v).onclick = async () => { const d = await chooseImage(400, .8); if (!d) return; draft.avatarData = d; const a = $('.ob-av', v); a.style.backgroundImage = `url("${d}")`; a.style.backgroundSize = 'cover'; a.textContent = ''; };
+    $('.ob-photo', v).onclick = async () => { const r0 = await pickAndCrop({ aspect: 1, round: true, title: 'Ajustar foto de perfil', out: 400 }); const d = r0 && r0.out; if (!d) return; draft.avatarData = d; const a = $('.ob-av', v); a.style.backgroundImage = `url("${d}")`; a.style.backgroundSize = 'cover'; a.textContent = ''; };
     $('#sp-handle', v).oninput = e => { e.target.value = API.normHandle(e.target.value); };
     $('.ob-next', v).onclick = async () => { draft.name = $('#sp-name', v).value.trim(); draft.handle = $('#sp-handle', v).value; const er = $('.ob-err', v);
       if (draft.name.length < 2) { er.textContent = 'Digite seu nome.'; return; } if (draft.handle.length < 3) { er.textContent = 'O @ precisa de pelo menos 3 caracteres.'; return; }
