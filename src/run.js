@@ -22,6 +22,25 @@ function baseTiles(m) {
   osm.addTo(m); return osm;
 }
 
+/* ---------- bússola (direção para onde o celular aponta) ---------- */
+const Compass = {
+  h: null, cbs: new Set(), started: false,
+  async start() { if (this.started) return true;
+    try { if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') return false; } } catch (e) { return false; }
+    const on = e => { let hd = null; if (e.webkitCompassHeading != null && !isNaN(e.webkitCompassHeading)) hd = e.webkitCompassHeading; else if ((e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null) hd = 360 - e.alpha; if (hd == null) return;
+      const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0; hd = (hd + so + 360) % 360;
+      if (this.h == null) this.h = hd; else { let d = ((hd - this.h + 540) % 360) - 180; this.h = (this.h + d * .3 + 360) % 360; } this.cbs.forEach(f => f(this.h)); };
+    window.addEventListener('deviceorientationabsolute', on, true); window.addEventListener('deviceorientation', on, true); this.started = true; return true; },
+  sub(f) { this.cbs.add(f); return () => this.cbs.delete(f); },
+};
+
+/* ---------- picos: trechos medidos dentro da corrida ---------- */
+const PK_C = ['#FF7426', '#38BDF8', '#FF4DA6', '#FFC23D', '#A78BFA', '#34D399'];
+const pkName = p => p.kind === 'dist' ? (p.target >= 1000 ? fmt(p.target / 1000, p.target % 1000 ? 1 : 0) + ' km' : p.target + ' m') : p.kind === 'time' ? secStr(p.target) : 'livre';
+const pkPace = (p, isRun = true) => p.dist >= 10 && p.t > 0 ? (isRun ? paceOf(p.t, p.dist) + '/km' : fmt(p.dist / p.t * 3.6, 1) + ' km/h') : '--';
+const mStr = m => Math.round(m || 0).toLocaleString('pt-BR') + ' m';
+function bestPico(kind, target, excludeId) { let best = null; API.acts.forEach(a => { if (a.id === excludeId || !a.picos) return; a.picos.forEach(p => { if (p.kind !== kind || p.target !== target || p.early) return; if (!best || (kind === 'dist' ? p.t < best.p.t : p.dist > best.p.dist)) best = { p, a }; }); }); return best; }
+
 /* ---------- voz ---------- */
 const Voice = {
   say(t) { if (!runPrefs().voice || !('speechSynthesis' in window)) return; try { const u = new SpeechSynthesisUtterance(t); u.lang = 'pt-BR'; u.rate = 1.04; const v = speechSynthesis.getVoices().find(x => /pt(-|_)BR/i.test(x.lang)); if (v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {} },
@@ -96,6 +115,9 @@ WORLD.corrida = (sp, S) => {
       : `<div class="rx-glass" style="text-align:center;padding:26px 18px" data-e="6"><div class="rx-k" style="justify-content:center">Comece do zero</div><div class="h2" style="font-size:20px;margin-top:8px">Sua primeira corrida</div><p class="muted small" style="margin:8px 0 0;line-height:1.5">Toque em Correr, espere o GPS ficar forte e mantenha a tela ligada durante a atividade.</p></div>`}
     <div class="wsec" data-e="7"><h2>Melhores marcas</h2></div>
     <div class="rx-recs" data-e="8">${recs.map(r => `<button class="rx-rec ${r.a ? 'press' : 'empty'}" ${r.a ? `data-runopen="${r.a.id}"` : ''}><span>${r.k}</span><b class="num">${r.v}</b><em>${r.sub}</em></button>`).join('')}</div>
+    ${(() => { const G = {}; runs.forEach(a => (a.picos || []).forEach(p => { if (p.kind === 'free' || p.early) return; const k = p.kind + ':' + p.target; const b = G[k]; if (!b || (p.kind === 'dist' ? p.t < b.p.t : p.dist > b.p.dist)) G[k] = { p, a }; }));
+      const L2 = Object.values(G).sort((x, y) => x.p.kind.localeCompare(y.p.kind) || x.p.target - y.p.target); if (!L2.length) return '';
+      return `<div class="wsec"><h2>Melhores picos</h2></div><div class="rx-recs">${L2.map(({ p, a }) => `<button class="rx-rec press" data-runopen="${a.id}"><span>${p.kind === 'dist' ? pkName(p) : 'em ' + pkName(p)}</span><b class="num">${p.kind === 'dist' ? hms(p.t) : mStr(p.dist)}</b><em>${pkPace(p)} · ${shortDate(a.startedAt)}</em></button>`).join('')}</div>`; })()}
    </div>
    <div>
     <div class="wsec" data-e="9"><h2>Tênis</h2><button class="link" data-shoes>Gerenciar</button></div>
@@ -137,36 +159,81 @@ Screens.runLive = {
   noSwipe: true,
   render({ id = 'corrida' }) {
     setAccent(id); const isRun = id === 'corrida'; const pr = runPrefs();
-    return `<div class="rl-map" id="rl-map"></div><div class="rl-shade"></div>
+    return `<div class="rl-mapwrap" id="rl-wrap"><div class="rl-map" id="rl-map"></div></div><div class="rl-shade"></div>
     <div class="topbar" style="z-index:500"><button class="icon-btn glass" id="rl-close" aria-label="Fechar">${icon('back', 20, 2)}</button>
       <div class="rl-gps glass"><span class="dot" id="rl-gps" style="background:#FFC23D"></span><span id="rl-gpst">Procurando GPS…</span></div>
       <button class="icon-btn glass" id="rl-set" aria-label="Ajustes da corrida">${icon('settings', 19)}</button></div>
     <div class="rl-target" id="rl-target" hidden></div>
-    <div class="rl-mapbtns"><button class="icon-btn glass" id="rl-rec" aria-label="Centralizar no meu ponto">${icon('pin', 19)}</button><button class="icon-btn glass" id="rl-col" aria-label="Mostrar mapa maior">${icon('expand', 18)}</button></div>
+    <div class="rl-pico" id="rl-pico" hidden></div>
+    <div class="rl-mapbtns"><button class="rl-compass glass" id="rl-cmp" aria-label="Bússola: girar o mapa para onde o celular aponta"><span class="rl-rose" id="rl-rose"><b>N</b><i>L</i><em>S</em><u>O</u><s></s></span></button><button class="icon-btn glass" id="rl-rec" aria-label="Centralizar no meu ponto">${icon('pin', 19)}</button><button class="icon-btn glass" id="rl-col" aria-label="Mostrar mapa maior">${icon('expand', 18)}</button></div>
     <div class="rl-panel live-col">
       <button class="rl-primary" id="rl-prim" aria-label="Trocar métrica principal"><b class="num" id="rl-pv">0,00</b><span id="rl-pl">quilômetros</span></button>
-      <div class="rl-row"><div><b class="num" id="rl-a">00:00</b><span id="rl-al">tempo</span></div><div><b class="num" id="rl-b">--</b><span>${isRun ? 'pace atual' : 'km/h'}</span></div><div><b class="num" id="rl-c">--</b><span>${isRun ? 'pace médio' : 'média'}</span></div></div>
+      <div class="rl-row four"><div><b class="num" id="rl-tot">00:00</b><span>tempo total</span></div><div><b class="num" id="rl-a">00:00</b><span>em movimento</span></div><div><b class="num" id="rl-b">--</b><span>${isRun ? 'pace atual' : 'km/h'}</span></div><div><b class="num" id="rl-c">--</b><span>${isRun ? 'pace médio' : 'média'}</span></div></div>
       <div class="rl-ctrl" id="rl-ctrl"></div></div>
     <div class="rl-autopause" id="rl-ap" hidden>${icon('pause', 16, 2.4)}Pausa automática — volte a se mover</div>`;
   },
   mount(el, { id = 'corrida', mode = 'free', target = 0, reps, fast, slow }) {
     const isRun = id === 'corrida'; const color = isRun ? RUN_C : (SPORTS[id] || {}).c || '#FF7426';
-    let S = { v: 1, id, mode, target, plan: mode === 'int' ? intervalPlan({ reps: reps || target || 6, fast, slow }) : null, state: 'wait', pts: [], dist: 0, moving: 0, lastT: 0, last: null, startedAt: 0, splits: [], kmMark: 1000, kmT: 0, elev: 0, alt: null, lastMove: 0, saved: 0, hit: false, phase: 0, phaseT: 0 };
+    let S = { v: 1, id, mode, target, plan: mode === 'int' ? intervalPlan({ reps: reps || target || 6, fast, slow }) : null, state: 'wait', pts: [], dist: 0, moving: 0, lastT: 0, last: null, startedAt: 0, splits: [], kmMark: 1000, kmT: 0, elev: 0, alt: null, lastMove: 0, saved: 0, hit: false, phase: 0, phaseT: 0, picos: [], pk: null, fixM: 0, fixD: 0 };
     const saved = Store.get()[RUN_KEY()]; let resume = saved && saved.v === 1 && saved.id === id && Date.now() - (saved.savedAt || 0) < 6 * 3600e3 && saved.dist > 0;
-    let map = null, line = null, dot = null, accC = null, startM = null, follow = true, lock = null, watch = null, fix = null, prim = 0;
+    let map = null, line = null, dot = null, accC = null, startM = null, follow = true, headUp = false, heading = null, pkLines = [], pkLive = null, pkMsgT = 0, lock = null, watch = null, fix = null, prim = 0;
     const mapBox = $('#rl-map', el);
-    if (window.L) { try { map = L.map(mapBox, { zoomControl: false, attributionControl: true }).setView([-14.2, -51.9], 4);
+    const wrap = $('#rl-wrap', el);
+    const sizeMap = () => { const w = wrap.clientWidth, h = wrap.clientHeight; if (!w || !h) return; const D = Math.ceil(Math.hypot(w, h)); Object.assign(mapBox.style, { width: D + 'px', height: D + 'px', left: (w - D) / 2 + 'px', top: (h - D) / 2 + 'px' }); try { map && map.invalidateSize(false); } catch (e) {} };
+    sizeMap();
+    if (window.L) { try { map = L.map(mapBox, { zoomControl: false, attributionControl: true, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', zoomSnap: .5 }).setView([-14.2, -51.9], 4);
       map.attributionControl.setPrefix(''); baseTiles(map);
-      line = L.polyline([], { color, weight: 6, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(map); accC = L.circle([0, 0], { radius: 10, color, weight: 1, opacity: .5, fillColor: color, fillOpacity: .12, interactive: false }); dot = L.circleMarker([0, 0], { radius: 9, color: '#0B0B0B', weight: 4, fillColor: color, fillOpacity: 1 });
-      map.on('dragstart', () => { follow = false; $t('#rl-rec').classList.add('on'); }); setTimeout(() => map.invalidateSize(), 300); } catch (e) { map = null; } }
+      line = L.polyline([], { color, weight: 6, opacity: .95, lineCap: 'round', lineJoin: 'round' }).addTo(map); accC = L.circle([0, 0], { radius: 10, color, weight: 1, opacity: .5, fillColor: color, fillOpacity: .12, interactive: false }); dot = L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 1000, icon: L.divIcon({ className: 'rl-me-wrap', html: `<div class="rl-me" style="--c:${color}"><i class="rl-cone"></i><b></b></div>`, iconSize: [64, 64], iconAnchor: [32, 32] }) });
+      map.on('dragstart', () => { follow = false; $t('#rl-rec').classList.add('on'); }); setTimeout(sizeMap, 300); } catch (e) { map = null; } }
+    /* rotação do mapa (direção do celular) */
+    let rotRaf = 0;
+    const applyRot = () => { rotRaf = 0; const hv = heading == null ? 0 : heading; mapBox.style.transform = headUp && heading != null ? `rotate(${-hv}deg)` : '';
+      const rose = $t('#rl-rose'); if (rose) rose.style.transform = `rotate(${headUp ? -hv : 0}deg)`; $t('#rl-cmp').classList.toggle('on', headUp);
+      const me = dot && dot.getElement && dot.getElement(); const cone = me && $('.rl-cone', me); if (cone) { cone.style.opacity = heading == null ? 0 : 1; cone.style.transform = `rotate(${hv}deg)`; } };
+    const setHeading = h => { heading = h; if (!rotRaf) rotRaf = requestAnimationFrame(applyRot); };
+    const unsubC = Compass.sub(setHeading); if (!(typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')) Compass.start();
+    window.addEventListener('resize', sizeMap);
     const persist = (force) => { if (S.state === 'wait' || S.state === 'done') return; if (!force && Date.now() - S.saved < 4000) return; S.saved = Date.now(); Store.set({ [RUN_KEY()]: { ...S, pts: S.pts.length > 3000 ? downsample(S.pts, 3000) : S.pts, last: null, savedAt: Date.now() } }); };
     const clearSaved = () => Store.set({ [RUN_KEY()]: null });
     const $t = sel => $(sel, el);
     const gpsUI = (t, c) => { $t('#rl-gpst').textContent = t; $t('#rl-gps').style.background = c; };
-    const primVals = () => { const kmv = fmt(S.dist / 1000, 2); return [[kmv, `quilômetros · ${Math.round(S.dist).toLocaleString('pt-BR')} m`], [hms(S.moving), 'tempo em movimento'], [S.dist > 50 ? (isRun ? paceOf(S.moving, S.dist) : fmt(S.dist / S.moving * 3.6, 1)) : '--', isRun ? 'pace médio /km' : 'km/h médio']][prim]; };
+    const elapsed = () => S.startedAt ? Math.max(0, (Date.now() - S.startedAt) / 1000) : 0;
+    const primVals = () => { const kmv = fmt(S.dist / 1000, 2); return [[kmv, `quilômetros · ${Math.round(S.dist).toLocaleString('pt-BR')} m`], [hms(elapsed()), `tempo total · ${hms(S.moving)} em movimento`], [S.dist > 50 ? (isRun ? paceOf(S.moving, S.dist) : fmt(S.dist / S.moving * 3.6, 1)) : '--', isRun ? 'pace médio /km' : 'km/h médio']][prim]; };
     const upd = () => { const [v, l] = primVals(); $t('#rl-pv').textContent = v; $t('#rl-pl').textContent = l;
-      const sec = [[hms(S.moving), 'tempo'], [fmt(S.dist / 1000, 2), 'km'], [fmt(S.dist / 1000, 2), 'km']][prim]; $t('#rl-a').textContent = sec[0]; $t('#rl-al').textContent = sec[1];
-      $t('#rl-c').textContent = S.dist > 50 ? (isRun ? paceOf(S.moving, S.dist) : fmt(S.dist / S.moving * 3.6, 1)) : '--'; targetUI(); };
+      $t('#rl-tot').textContent = hms(elapsed()); $t('#rl-a').textContent = hms(S.moving);
+      $t('#rl-c').textContent = S.dist > 50 ? (isRun ? paceOf(S.moving, S.dist) : fmt(S.dist / S.moving * 3.6, 1)) : '--'; targetUI(); pkUI(); };
+    /* ----- picos ----- */
+    const pkColor = n => PK_C[(n - 1) % PK_C.length];
+    const pkUI = () => { const b = $t('#rl-pico'); const p = S.pk;
+      if (!p) { if (Date.now() < pkMsgT) return; b.hidden = true; return; } b.hidden = false; const t = Math.max(0, S.moving - p.t0), d = Math.max(0, S.dist - p.d0);
+      const prog = p.kind === 'dist' ? Math.min(1, d / p.target) : p.kind === 'time' ? Math.min(1, t / p.target) : null;
+      b.style.setProperty('--pc', pkColor(p.n)); b.innerHTML = `<div class="between"><span class="rl-pk-k">${icon('bolt', 13, 2.4)}PICO ${p.n} · ${pkName(p)}</span><button class="rl-pk-end" id="rl-pkend">Encerrar</button></div>
+        <div class="rl-pk-row"><div><b class="num">${hms(t)}</b><span>tempo</span></div><div><b class="num">${mStr(d)}</b><span>${p.kind === 'dist' ? 'faltam ' + mStr(Math.max(0, p.target - d)) : 'distância'}</span></div><div><b class="num">${pkPace({ t, dist: d }, isRun)}</b><span>${isRun ? 'pace do pico' : 'velocidade'}</span></div></div>${prog != null ? `<div class="rl-tbar"><i style="width:${prog * 100}%;background:var(--pc)"></i></div>` : ''}`;
+      $t('#rl-pkend').onclick = () => endPico(Math.max(0, S.moving - p.t0), Math.max(0, S.dist - p.d0), p.kind !== 'free'); };
+    const pkCheck = (prevD, prevM) => { const p = S.pk; if (!p) return;
+      if (p.kind === 'dist' && S.dist - p.d0 >= p.target) { const need = p.d0 + p.target; const f = S.dist > prevD ? Math.min(1, Math.max(0, (need - prevD) / (S.dist - prevD))) : 1; endPico(Math.max(.1, prevM + f * (S.moving - prevM) - p.t0), p.target); }
+      else if (p.kind === 'time' && S.moving - p.t0 >= p.target) { const tEnd = p.t0 + p.target; const f = S.moving > prevM ? Math.min(1, Math.max(0, (tEnd - prevM) / (S.moving - prevM))) : 1; endPico(p.target, Math.max(0, prevD + f * (S.dist - prevD) - p.d0)); } };
+    const endPico = (t, dist, early) => { const p = S.pk; if (!p) return; S.pk = null;
+      const r = { n: p.n, kind: p.kind, target: p.target, t: Math.round(t * 10) / 10, dist: Math.round(dist), route: downsample(S.pts.slice(Math.max(0, p.i0)), 160), at: Date.now() }; if (early) r.early = true;
+      S.picos.push(r); persist(true); pkLive && pkLines.push(pkLive); pkLive = null; beep(990, .25, 2); haptic([30, 60, 30]);
+      const best = !early && p.kind !== 'free' ? bestPico(p.kind, p.target) : null; const pr = best && (p.kind === 'dist' ? r.t < best.p.t : r.dist > best.p.dist);
+      Voice.say(`Pico ${r.n} concluído. ${Math.round(r.dist)} metros em ${Voice.dur(r.t)}.${isRun && r.dist > 30 ? ' Pace ' + Voice.pace(r.t / (r.dist / 1000)) + '.' : ''}${pr ? ' Novo recorde!' : ''}`);
+      const b = $t('#rl-pico'); b.hidden = false; b.style.setProperty('--pc', pkColor(r.n)); pkMsgT = Date.now() + 7000;
+      b.innerHTML = `<div class="between"><span class="rl-pk-k">${icon('check', 13, 2.6)}PICO ${r.n} · ${pkName(r)}${early ? ' (encerrado antes)' : ''}</span>${pr ? '<span class="rl-pk-pr">recorde!</span>' : ''}</div><div class="rl-pk-row"><div><b class="num">${hms(r.t)}</b><span>tempo</span></div><div><b class="num">${mStr(r.dist)}</b><span>distância</span></div><div><b class="num">${pkPace(r, isRun)}</b><span>${isRun ? 'pace' : 'velocidade'}</span></div></div>`;
+      setTimeout(() => { if (!S.pk && el.isConnected) pkUI(); }, 7100); running(); };
+    const startPico = async (kind, target) => { if (S.pk) return; const b = $t('#rl-pico'); b.hidden = false; b.style.setProperty('--pc', pkColor(S.picos.length + 1)); pkMsgT = 0;
+      for (const n of [3, 2, 1]) { b.innerHTML = `<div class="rl-pk-count"><span>Pico ${S.picos.length + 1} · ${pkName({ kind, target })}</span><b class="num">${n}</b></div>`; beep(660, .1); haptic(8); if (n === 3) Voice.say('Pico em 3, 2, 1'); await wait(Motion.reduced ? 150 : 850); if (!el.isConnected) return; }
+      beep(990, .3); Voice.say('Vai!'); if (S.state === 'auto') { S.state = 'run'; S.lastT = Date.now(); $t('#rl-ap').hidden = true; } tick();
+      S.pk = { n: S.picos.length + 1, kind, target, t0: S.moving, d0: S.dist, i0: S.pts.length - 1 }; S.fixM = S.moving; S.fixD = S.dist; S.lastMove = Date.now();
+      if (map) pkLive = L.polyline(S.pts.length ? [S.pts[S.pts.length - 1]] : [], { color: pkColor(S.pk.n), weight: 7, opacity: 1, lineCap: 'round' }).addTo(map);
+      persist(true); pkUI(); running(); };
+    const picoSheet = () => Sheet.open(`<div class="rx-k">Novo pico</div><h3 class="h2" style="margin-top:6px">O que você quer medir?</h3><p class="muted small" style="margin:6px 0 0;line-height:1.5">O pico é um trecho dentro da corrida, com tempo, distância, pace e rota próprios. Pode fazer quantos quiser.</p>
+      <button class="pk-free" data-pko="free,0">${icon('bolt', 20, 2.2)}<span><b>Livre</b><em>Começa agora e termina quando você tocar em “Encerrar”</em></span></button>
+      <div class="pk-grp"><div class="rx-k">Por distância — quanto tempo eu levo?</div><div class="pk-chips">${[100, 200, 400, 600, 800, 1000, 1609].map(v => `<button class="chip" data-pko="dist,${v}">${v === 1609 ? '1 milha' : v >= 1000 ? fmt(v / 1000, 0) + ' km' : v + ' m'}</button>`).join('')}</div><div class="row" style="gap:8px;margin-top:8px"><input class="input" id="pk-d" type="number" inputmode="numeric" min="20" placeholder="Outra distância (m)" style="flex:1"><button class="btn btn-white btn-sm" data-pkc="dist">Iniciar</button></div></div>
+      <div class="pk-grp"><div class="rx-k">Por tempo — quantos metros eu faço?</div><div class="pk-chips">${[30, 60, 120, 180, 300, 600].map(v => `<button class="chip" data-pko="time,${v}">${secStr(v)}</button>`).join('')}</div><div class="row" style="gap:8px;margin-top:8px"><input class="input" id="pk-t" type="number" inputmode="numeric" min="5" placeholder="Outro tempo (segundos)" style="flex:1"><button class="btn btn-white btn-sm" data-pkc="time">Iniciar</button></div></div>`,
+      (w, close) => w.addEventListener('click', e => { const o = e.target.closest('[data-pko]'); const c = e.target.closest('[data-pkc]');
+        if (o) { const [k, v] = o.dataset.pko.split(','); close(); startPico(k, +v); }
+        if (c) { const k = c.dataset.pkc; const v = Math.round(+$(k === 'dist' ? '#pk-d' : '#pk-t', w).value); if (!(v >= (k === 'dist' ? 20 : 5))) return toast(k === 'dist' ? 'Informe ao menos 20 m' : 'Informe ao menos 5 s', 'x'); close(); startPico(k, v); } }), { label: 'Novo pico' });
     const targetUI = () => { const t = $t('#rl-target'); if (S.mode === 'free') { t.hidden = true; return; } t.hidden = false;
       if (S.mode === 'dist') { const p = Math.min(1, S.dist / (S.target * 1000)); t.innerHTML = `<div class="between"><span>Meta ${fmt(S.target, S.target % 1 ? 1 : 0)} km</span><b>${p >= 1 ? 'Concluída!' : 'faltam ' + fmt(Math.max(0, S.target - S.dist / 1000), 2) + ' km'}</b></div><div class="rl-tbar"><i style="width:${p * 100}%"></i></div>`; }
       if (S.mode === 'time') { const p = Math.min(1, S.moving / (S.target * 60)); t.innerHTML = `<div class="between"><span>Meta ${S.target} min</span><b>${p >= 1 ? 'Concluída!' : 'faltam ' + hms(Math.max(0, S.target * 60 - S.moving))}</b></div><div class="rl-tbar"><i style="width:${p * 100}%"></i></div>`; }
@@ -174,8 +241,9 @@ Screens.runLive = {
         const left = Math.max(0, ph.s - S.phaseT); t.className = 'rl-target ' + ph.k; t.innerHTML = `<div class="between"><span>${ph.k === 'fast' ? 'FORTE' : 'LEVE'} · tiro ${ph.n} de ${S.plan.length / 2}</span><b class="num">${hms(left)}</b></div><div class="rl-tbar"><i style="width:${(S.phaseT / ph.s) * 100}%"></i></div>`; } };
     const onPos = p => { const { latitude: la, longitude: lo, accuracy: acc, speed, altitude: alt, altitudeAccuracy: aacc } = p.coords; const now = p.timestamp || Date.now(); fix = [la, lo];
       gpsUI(acc <= 20 ? `GPS forte · ±${Math.round(acc)} m` : acc <= 40 ? `GPS médio · ±${Math.round(acc)} m` : `GPS fraco · ±${Math.round(acc)} m`, acc <= 20 ? '#A3FF12' : acc <= 40 ? '#FFC23D' : '#FF4D5E');
-      if (S.state === 'wait') { const b = $t('#rl-start'); if (b && acc <= 50) { b.disabled = false; $('b', b).textContent = resume ? 'Retomar' : 'Iniciar'; } if (map) { if (follow) map.setView([la, lo], Math.max(map.getZoom(), 17)); accC.setLatLng([la, lo]).setRadius(acc).addTo(map); dot.setLatLng([la, lo]).addTo(map); } return; }
-      if (map) { accC.setLatLng([la, lo]).setRadius(acc).addTo(map); dot.setLatLng([la, lo]).addTo(map); dot.bringToFront(); if (follow && document.visibilityState === 'visible') map.panTo([la, lo], { animate: true }); }
+      if (S.state === 'wait') { const b = $t('#rl-start'); if (b && acc <= 50) { b.disabled = false; $('b', b).textContent = resume ? 'Retomar' : 'Iniciar'; } if (map) { if (follow || headUp) map.setView([la, lo], Math.max(map.getZoom(), 17)); accC.setLatLng([la, lo]).setRadius(acc).addTo(map); dot.setLatLng([la, lo]).addTo(map); applyRot(); } return; }
+      if (map) { accC.setLatLng([la, lo]).setRadius(acc).addTo(map); dot.setLatLng([la, lo]).addTo(map); applyRot(); if ((follow || headUp) && document.visibilityState === 'visible') map.panTo([la, lo], { animate: true }); }
+      if (Compass.h == null && p.coords.heading != null && !isNaN(p.coords.heading) && speed > 1.5) setHeading(p.coords.heading);
       if ((S.state !== 'run' && S.state !== 'auto') || acc > 35) return; tick();
       if (S.last) { const d = haversine(S.last.c, [la, lo]); const dt = (now - S.last.t) / 1000; if (dt <= 0) return; const v = d / dt;
         if (v > (isRun ? 12 : 30)) return;
@@ -189,7 +257,9 @@ Screens.runLive = {
           toast(`${k} km · ${isRun ? paceStr(sp / 60) + '/km' : hms(sp)}`, 'route'); beep(880, .15, 2); haptic([15, 40, 15]);
           Voice.say(`${k} ${k > 1 ? 'quilômetros' : 'quilômetro'}. Tempo ${Voice.dur(S.moving)}. ${isRun ? 'Último quilômetro em ' + Voice.pace(sp) : ''}`); S.kmMark += 1000; }
         if (S.mode === 'dist' && !S.hit && S.dist >= S.target * 1000) { S.hit = true; beep(990, .3, 3); haptic([30, 60, 30]); Voice.say(`Meta de ${fmt(S.target, S.target % 1 ? 1 : 0)} quilômetros concluída. Mandou bem!`); toast('Meta de distância concluída!', 'trophy'); } }
-      S.last = { c: [la, lo], t: now }; S.pts.push([+la.toFixed(6), +lo.toFixed(6)]); if (line) { line.addLatLng([la, lo]); if (!startM && S.pts.length) startM = L.circleMarker(S.pts[0], { radius: 6, color: '#0B0B0B', weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(map); } upd(); persist(); liveNote(); };
+      const prevD = S.fixD, prevM = S.fixM; S.last = { c: [la, lo], t: now }; S.pts.push([+la.toFixed(6), +lo.toFixed(6)]); S.fixD = S.dist; S.fixM = S.moving;
+      if (S.pk && pkLive) pkLive.addLatLng([la, lo]); pkCheck(prevD, prevM);
+      if (line) { line.addLatLng([la, lo]); if (!startM && S.pts.length) startM = L.circleMarker(S.pts[0], { radius: 6, color: '#0B0B0B', weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(map); } upd(); persist(); liveNote(); };
     const onErr = e => { if (e.code === 1) { gpsUI('Localização bloqueada', '#FF4D5E'); $t('#rl-ctrl').innerHTML = `<div class="rx-glass" style="text-align:center;margin:0"><div class="h3">Precisamos da sua localização</div><p class="muted small" style="margin:8px 0 12px;line-height:1.5">${Native.on ? 'Permita a localização “Sempre” (ou “Ao usar o app”) para o OraGym gravar o percurso mesmo com a tela bloqueada.' : 'No iPhone: Ajustes › Privacidade › Serviços de Localização › Safari › “Ao Usar o App”. Depois recarregue a página.'}</p>${Native.on ? '<button class="btn btn-white btn-sm" id="rl-opens">Abrir ajustes</button> ' : ''}<button class="btn btn-ghost btn-sm" data-push="manualAct" data-params='{"id":"${id}"}'>Registrar manualmente</button></div>`; const os = $t('#rl-opens'); if (os) os.onclick = () => Native.openSettings(); }
       else gpsUI('Sem sinal de GPS — vá para um lugar aberto', '#FF4D5E'); };
     if (Native.on) Native.watch(onPos, onErr).then(w => { watch = w; if (!el.isConnected) Native.unwatch(w); });
@@ -204,10 +274,12 @@ Screens.runLive = {
       const m = Math.round(S.dist); const st = S.state === 'pause' ? 'Pausada' : S.state === 'auto' ? 'Pausa automática' : (isRun ? 'Correndo' : 'Pedalando');
       const pace = S.dist > 50 ? (isRun ? `pace ${paceOf(S.moving, S.dist)}/km` : `${fmt(S.dist / S.moving * 3.6, 1)} km/h`) : 'calculando ritmo';
       const tgt = S.mode === 'dist' ? ` · meta ${fmt(S.target, S.target % 1 ? 1 : 0)} km` : S.mode === 'time' ? ` · meta ${S.target} min` : S.mode === 'int' && S.plan[S.phase] ? ` · ${S.plan[S.phase].k === 'fast' ? 'FORTE' : 'leve'} ${hms(Math.max(0, S.plan[S.phase].s - S.phaseT))}` : '';
-      Native.liveNotify(`${st} · ${hms(S.moving)}`, `${fmt(S.dist / 1000, 2)} km (${m.toLocaleString('pt-BR')} m) · ${pace}${tgt}`); };
+      const pk = S.pk ? ` · PICO ${S.pk.n}: ${hms(Math.max(0, S.moving - S.pk.t0))} / ${mStr(S.dist - S.pk.d0)}` : '';
+      Native.liveNotify(`${st} · ${hms(S.moving)} (total ${hms(elapsed())})`, `${fmt(S.dist / 1000, 2)} km (${m.toLocaleString('pt-BR')} m) · ${pace}${tgt}${pk}`); };
     const clock = setInterval(() => { if (!el.isConnected) return; const n = Date.now();
       if (S.state === 'run') { const dt = tick();
         if (S.mode === 'int' && S.plan[S.phase]) { S.phaseT += dt; const ph = S.plan[S.phase]; if (S.phaseT >= ph.s) { S.phase++; S.phaseT = 0; const nx = S.plan[S.phase]; haptic([30, 60, 30]); beep(nx && nx.k === 'fast' ? 990 : 660, .3, 2); Voice.say(nx ? (nx.k === 'fast' ? `Tiro ${nx.n}. Acelera!` : 'Recupera. Ritmo leve.') : 'Intervalado concluído. Desaqueça.'); } }
+        if (S.pk && S.pk.kind === 'time' && S.moving - S.pk.t0 >= S.pk.target + 3) endPico(S.pk.target, Math.max(0, S.dist - S.pk.d0));
         if (S.mode === 'time' && !S.hit && S.moving >= S.target * 60) { S.hit = true; beep(990, .3, 3); Voice.say(`Meta de ${S.target} minutos concluída!`); toast('Meta de tempo concluída!', 'trophy'); }
         if (runPrefs().auto && S.lastMove && n - S.lastMove > 10000) { S.state = 'auto'; $t('#rl-ap').hidden = false; Voice.say('Pausa automática'); }
         upd(); persist(); liveNote(); } }, 500);
@@ -220,14 +292,14 @@ Screens.runLive = {
         try { navigator.geolocation.getCurrentPosition(onPos, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }); } catch (e) {} } persist(true); };
     document.addEventListener('visibilitychange', onVis);
     const onHide = () => { if (document.visibilityState === 'hidden') { persist(true); liveNote(true); } }; document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', onHide);
-    el._cleanup = () => { clearInterval(clock); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onHide); if (watch != null) { if (Native.on) Native.unwatch(watch); else navigator.geolocation.clearWatch(watch); } Native.on && Native.liveClear(); try { lock && lock.release(); } catch (e) {} try { map && map.remove(); } catch (e) {} };
+    el._cleanup = () => { clearInterval(clock); unsubC(); window.removeEventListener('resize', sizeMap); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onHide); if (watch != null) { if (Native.on) Native.unwatch(watch); else navigator.geolocation.clearWatch(watch); } Native.on && Native.liveClear(); try { lock && lock.release(); } catch (e) {} try { map && map.remove(); } catch (e) {} };
     const ctrl = $t('#rl-ctrl');
     const waitUI = () => { ctrl.innerHTML = `${resume ? `<div class="rl-resume">${icon('refresh', 15)}Corrida de ${km2(saved.dist)} km em andamento <button class="link" id="rl-disc">Descartar</button></div>` : `<div class="rl-modechip" id="rl-mode">${icon('flag', 14)}${S.mode === 'free' ? 'Corrida livre' : S.mode === 'dist' ? `Meta ${fmt(S.target, S.target % 1 ? 1 : 0)} km` : S.mode === 'time' ? `Meta ${S.target} min` : intervalLabel({ reps: S.plan.length / 2, fast: S.plan[0].s / 60, slow: S.plan[1].s / 60 })}</div>`}
       <button class="rl-go" id="rl-start" disabled><span>${icon('play', 30)}</span><b>Aguardando GPS</b></button><p class="rl-tip">${Native.on ? 'Pode bloquear a tela: o GPS continua gravando e a notificação mostra tempo e distância.' : 'Mantenha a tela ligada — no navegador o GPS para quando o celular bloqueia. No app instalado ele continua.'}</p>`;
       const ds = $t('#rl-disc'); if (ds) ds.onclick = () => { clearSaved(); resume = false; waitUI(); toast('Corrida anterior descartada', 'trash'); };
       $t('#rl-start').onclick = start; if (fix) { const b = $t('#rl-start'); b.disabled = false; $('b', b).textContent = resume ? 'Retomar' : 'Iniciar'; } };
-    const running = () => { ctrl.innerHTML = `<div class="rl-btns"><button class="icon-btn rl-sq" id="rl-lockb" aria-label="Bloquear toques">${icon('lock', 20)}</button><button class="rl-pause" id="rl-pause" aria-label="Pausar">${icon('pause', 32)}</button><button class="icon-btn rl-sq" id="rl-say" aria-label="Ouvir status">${icon('volume', 20)}</button></div>`;
-      $t('#rl-pause').onclick = paused; $t('#rl-say').onclick = () => Voice.say(`${fmt(S.dist / 1000, 2).replace(',', ' vírgula ')} quilômetros em ${Voice.dur(S.moving)}${S.dist > 200 && isRun ? '. Pace médio ' + Voice.pace(S.moving / (S.dist / 1000)) : ''}`);
+    const running = () => { if (S.state === 'pause') return; ctrl.innerHTML = `${S.pk ? '' : `<button class="rl-pkbtn" id="rl-pk">${icon('bolt', 16, 2.4)}Iniciar pico${S.picos.length ? ` <em>${S.picos.length} feito${S.picos.length > 1 ? 's' : ''}</em>` : ''}</button>`}<div class="rl-btns"><button class="icon-btn rl-sq" id="rl-lockb" aria-label="Bloquear toques">${icon('lock', 20)}</button><button class="rl-pause" id="rl-pause" aria-label="Pausar">${icon('pause', 32)}</button><button class="icon-btn rl-sq" id="rl-say" aria-label="Ouvir status">${icon('volume', 20)}</button></div>`;
+      const pkb = $t('#rl-pk'); if (pkb) pkb.onclick = picoSheet; $t('#rl-pause').onclick = paused; $t('#rl-say').onclick = () => Voice.say(`${fmt(S.dist / 1000, 2).replace(',', ' vírgula ')} quilômetros em ${Voice.dur(S.moving)}${S.dist > 200 && isRun ? '. Pace médio ' + Voice.pace(S.moving / (S.dist / 1000)) : ''}`);
       $t('#rl-lockb').onclick = () => { const ov = document.createElement('div'); ov.className = 'rl-lock'; ov.innerHTML = `<div>${icon('lock', 26)}<b>Toques bloqueados</b><span>Segure para desbloquear</span><button class="hold-btn btn btn-white"><span class="fill"></span><span style="position:relative">Segure</span></button></div>`; el.appendChild(ov); const hb = $('button', ov), f = $('.fill', hb); let an;
         hb.addEventListener('pointerdown', () => { an = A(f, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 700, easing: 'linear' }); an.finished.then(() => { if (!an._c) ov.remove(); }).catch(() => {}); }); const up = () => { if (an && an.playState === 'running') { an._c = true; an.cancel(); } }; hb.addEventListener('pointerup', up); hb.addEventListener('pointerleave', up); }; };
     const paused = () => { tick(); S.state = 'pause'; haptic(12); S.last = null; persist(true); setTimeout(() => liveNote(true), 50); Voice.say('Corrida pausada'); $t('#rl-ap').hidden = true;
@@ -237,14 +309,14 @@ Screens.runLive = {
       const fb = $t('#rl-finish'), fill = $('.fill', fb); let ha;
       fb.addEventListener('pointerdown', () => { ha = A(fill, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: Motion.reduced ? 1 : 800, easing: 'linear' }); ha.finished.then(() => { if (!ha._c) done(); }).catch(() => {}); });
       const up = () => { if (ha && ha.playState === 'running') { ha._c = true; ha.cancel(); toast('Segure para finalizar', 'stop'); } }; fb.addEventListener('pointerup', up); fb.addEventListener('pointerleave', up); fb.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); done(); } }); };
-    const start = async () => {
-      if (resume) { Object.assign(S, saved, { state: 'pause', last: null }); resume = false; if (line && S.pts.length) { line.setLatLngs(S.pts); try { map.fitBounds(line.getBounds(), { padding: [40, 40] }); } catch (e) {} } upd(); lock = await keepAwake(); paused(); toast('Corrida retomada — toque em continuar', 'play'); return; }
+    const start = async () => { Compass.start();
+      if (resume) { Object.assign(S, { picos: [], pk: null }, saved, { state: 'pause', last: null }); resume = false; if (map) (S.picos || []).forEach(pk => pkLines.push(L.polyline(pk.route, { color: pkColor(pk.n), weight: 7 }).addTo(map))); if (map && S.pk) pkLive = L.polyline(S.pts.slice(Math.max(0, S.pk.i0)), { color: pkColor(S.pk.n), weight: 7 }).addTo(map); if (line && S.pts.length) { line.setLatLngs(S.pts); try { map.fitBounds(line.getBounds(), { padding: [40, 40] }); } catch (e) {} } upd(); lock = await keepAwake(); paused(); toast('Corrida retomada — toque em continuar', 'play'); return; }
       Voice.say(' '); const cn = document.createElement('div'); cn.className = 'rl-count'; cn.innerHTML = `<b class="num">3</b>`; el.appendChild(cn);
       for (const n of [3, 2, 1]) { $('b', cn).textContent = n; beep(660, .12); haptic(10); A($('b', cn), [{ transform: 'scale(1.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 500, easing: 'out' }); await wait(Motion.reduced ? 200 : 900); }
       beep(990, .3); cn.remove(); lock = await keepAwake(); S.state = 'run'; S.startedAt = Date.now(); S.lastT = Date.now(); S.lastMove = Date.now();
       Voice.say(S.mode === 'int' ? 'Intervalado iniciado. Tiro 1, acelera!' : 'Corrida iniciada'); if (fix) { S.last = { c: fix, t: Date.now() }; S.pts.push(fix); } running(); persist(true); liveNote(true); };
-    const done = () => { if (S.dist < 50) { toast('Distância muito curta para salvar', 'x'); return; } S.state = 'done'; el._cleanup(); clearSaved();
-      Nav.push('runSummary', { act: { sport: id, title: isRun ? runTitle(S.startedAt) : 'Pedal', startedAt: S.startedAt, duration: Math.round(S.moving), distance: Math.round(S.dist), route: downsample(S.pts, 700), splits: S.splits, elev: Math.round(S.elev), mode: S.mode, target: S.target || null } }); };
+    const done = () => { if (S.dist < 50) { toast('Distância muito curta para salvar', 'x'); return; } if (S.pk) endPico(Math.max(0, S.moving - S.pk.t0), Math.max(0, S.dist - S.pk.d0), S.pk.kind !== 'free'); const el0 = Math.round(elapsed()); S.state = 'done'; el._cleanup(); clearSaved();
+      Nav.push('runSummary', { act: { sport: id, title: isRun ? runTitle(S.startedAt) : 'Pedal', startedAt: S.startedAt, duration: Math.round(S.moving), distance: Math.round(S.dist), route: downsample(S.pts, 700), splits: S.splits, elev: Math.round(S.elev), mode: S.mode, target: S.target || null, elapsed: el0, picos: S.picos } }); };
     $t('#rl-prim').onclick = () => { prim = (prim + 1) % 3; haptic(5); upd(); A($t('#rl-pv'), [{ transform: 'translateY(10px)', opacity: .2 }, { transform: 'none', opacity: 1 }], { spring: [300, 22] }); };
     $t('#rl-set').onclick = () => { const pr = runPrefs(); Sheet.open(`<h3 class="h2">Ajustes da corrida</h3><div class="stack" style="gap:8px;margin-top:14px">
       <div class="toggle-row"><span><span class="h3" style="display:block">Voz em português</span><span class="muted small">Avisos a cada km, metas e tiros</span></span><button class="switch" role="switch" aria-checked="${pr.voice}" data-rp="voice" aria-label="Voz"></button></div>
@@ -254,8 +326,10 @@ Screens.runLive = {
         if (e.target.closest('[data-rmode]')) { close(); customRunSheet(() => { Object.assign(S, { mode: runPick.mode, target: runPick.target, plan: runPick.mode === 'int' ? intervalPlan(runPick) : null }); waitUI(); targetUI(); }); } }), { label: 'Ajustes' }); };
     $t('#rl-close').onclick = async () => { if (S.state === 'wait') { el._cleanup(); return Nav.back(); } if (S.dist < 10) { if (await confirmDialog('Sair da corrida?', 'Ainda não há percurso gravado.', 'Sair', true)) { clearSaved(); el._cleanup(); Nav.back(); } return; }
       if (S.state === 'run' || S.state === 'auto') paused(); toast('Pause e segure o quadrado para finalizar, ou descarte', 'stop'); };
+    $t('#rl-cmp').onclick = async () => { if (!headUp) { const ok = await Compass.start(); if (!ok) return toast('Permita o acesso aos sensores de movimento para usar a bússola', 'x'); setTimeout(() => { if (headUp && Compass.h == null) toast('Sem leitura da bússola — movimente o celular em forma de 8 para calibrar', 'pin'); }, 3000); headUp = true; follow = true; $t('#rl-rec').classList.remove('on'); map && map.dragging.disable(); const c = fix || S.pts[S.pts.length - 1]; if (map && c) map.setView(c, Math.max(map.getZoom(), 17)); toast('Mapa gira para onde o celular aponta', 'pin'); }
+      else { headUp = false; map && map.dragging.enable(); toast('Norte para cima', 'pin'); } applyRot(); haptic(6); };
     $t('#rl-rec').onclick = () => { follow = true; $t('#rl-rec').classList.remove('on'); const c = fix || (S.pts.length ? S.pts[S.pts.length - 1] : null); if (map && c) map.setView(c, Math.max(map.getZoom(), 17), { animate: true }); haptic(5); };
-    $t('#rl-col').onclick = () => { const big = el.classList.toggle('rl-big'); $t('#rl-col').innerHTML = icon(big ? 'minus' : 'expand', 18); $t('#rl-col').setAttribute('aria-label', big ? 'Mostrar painel completo' : 'Mostrar mapa maior'); setTimeout(() => { try { map && map.invalidateSize(); const c = fix || S.pts[S.pts.length - 1]; if (follow && c) map.panTo(c); } catch (e) {} }, 340); haptic(5); };
+    $t('#rl-col').onclick = () => { const big = el.classList.toggle('rl-big'); $t('#rl-col').innerHTML = icon(big ? 'minus' : 'expand', 18); $t('#rl-col').setAttribute('aria-label', big ? 'Mostrar painel completo' : 'Mostrar mapa maior'); setTimeout(() => { try { sizeMap(); const c = fix || S.pts[S.pts.length - 1]; if ((follow || headUp) && c) map.panTo(c); } catch (e) {} }, 340); haptic(5); };
     waitUI(); upd();
   },
   unmount(el) { el._cleanup && el._cleanup(); },
@@ -265,14 +339,15 @@ const runTitle = t => { const h = new Date(t || Date.now()).getHours(); return h
 /* ============================================================
    Resumo da corrida (novo) e detalhe (salva)
    ============================================================ */
-function runMap(box, route, color) {
+function runMap(box, route, color, picos) {
   if (!box || !route || route.length < 2) return null;
   if (!window.L) { box.innerHTML = routeSVG(route, { color }); return null; }
   try { const m = L.map(box, { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false, tap: false });
     m.attributionControl.setPrefix(''); baseTiles(m);
     const pl = L.polyline(route, { color, weight: 5, opacity: 1, lineCap: 'round' }).addTo(m);
     L.circleMarker(route[0], { radius: 6, color: '#0B0B0B', weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(m); L.circleMarker(route[route.length - 1], { radius: 6, color: '#0B0B0B', weight: 3, fillColor: color, fillOpacity: 1 }).addTo(m);
-    const fit = () => { try { m.invalidateSize(); m.fitBounds(pl.getBounds(), { padding: [28, 28] }); } catch (e) {} }; fit(); setTimeout(fit, 350); return m; } catch (e) { box.innerHTML = routeSVG(route, { color }); return null; }
+    m._pk = (picos || []).map(p => p.route && p.route.length > 1 ? L.polyline(p.route, { color: PK_C[(p.n - 1) % PK_C.length], weight: 7, opacity: .95, lineCap: 'round' }).addTo(m) : null);
+    const fit = () => { try { m.invalidateSize(); m.fitBounds(pl.getBounds(), { padding: [28, 28] }); } catch (e) {} }; fit(); setTimeout(fit, 350); m._fitAll = fit; return m; } catch (e) { box.innerHTML = routeSVG(route, { color }); return null; }
 }
 function splitsHTML(a) {
   const sp = a.splits || []; const isRun = a.sport === 'corrida'; if (!sp.length) return '';
@@ -291,8 +366,11 @@ function runBody(a, editable) {
       <div class="rx-k" style="margin-top:18px">${new Date(a.startedAt).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })} · ${new Date(a.startedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
       ${editable ? `<input class="rx-title" id="rs-title" value="${esc(a.title || runTitle(a.startedAt))}" maxlength="60" aria-label="Título">` : `<h1 class="display" style="font-size:30px;margin:6px 0 0">${esc(a.title || 'Corrida')}</h1>`}
       ${prs.length ? `<div class="rx-prs">${prs.map(p => `<span>${icon('medal', 13, 2.4)}${p.l}${p.t ? ' · ' + hms(p.t) : ''}</span>`).join('')}</div>` : ''}
-      <div class="rx-stats">${stat(km2(a.distance), 'km')}${stat(hms(a.duration), 'tempo')}${stat(isRun ? paceOf(a.duration, a.distance) : fmt(a.distance / a.duration * 3.6, 1), isRun ? 'pace /km' : 'km/h')}${stat(a.elev != null ? Math.round(a.elev) + ' m' : '—', 'subida')}</div>
+      <div class="rx-stats">${stat(km2(a.distance), `km · ${mStr(a.distance)}`)}${stat(hms(a.elapsed || a.duration), 'tempo total')}${stat(hms(a.duration), 'em movimento')}${a.elapsed && a.elapsed - a.duration >= 5 ? stat(hms(a.elapsed - a.duration), 'parado') : ''}${stat(isRun ? paceOf(a.duration, a.distance) : fmt(a.distance / a.duration * 3.6, 1), isRun ? 'pace /km' : 'km/h')}${stat(a.elev != null ? Math.round(a.elev) + ' m' : '—', 'subida')}</div>
       ${a.mode && a.mode !== 'free' ? `<div class="rx-modebadge">${icon('flag', 14)}${a.mode === 'dist' ? `Meta de ${fmt(a.target, a.target % 1 ? 1 : 0)} km ${a.distance >= a.target * 1000 ? 'concluída' : 'não alcançada'}` : a.mode === 'time' ? `Meta de ${a.target} min ${a.duration >= a.target * 60 ? 'concluída' : 'não alcançada'}` : 'Treino intervalado'}</div>` : ''}
+      ${(a.picos || []).length ? `<div class="wsec"><h2>Picos</h2><span class="muted small">${a.picos.length} ${a.picos.length === 1 ? 'trecho' : 'trechos'} · toque para ver no mapa</span></div><div class="stack" style="gap:10px">${a.picos.map((p, i) => { const c = PK_C[(p.n - 1) % PK_C.length]; const best = p.kind !== 'free' && !p.early ? bestPico(p.kind, p.target, a.id) : null; const pr = p.kind !== 'free' && !p.early && (!best || (p.kind === 'dist' ? p.t <= best.p.t : p.dist >= best.p.dist));
+          return `<button class="rx-pico press" data-pkfocus="${i}" style="--pc:${c}"><div class="rx-pico-map">${p.route && p.route.length > 1 ? routeSVG(p.route, { color: c, pad: 8 }) : icon('bolt', 18)}</div><div style="flex:1;min-width:0;text-align:left"><div class="h3">Pico ${p.n} · ${pkName(p)}${pr && best ? ' <span class="rx-tag" style="background:rgba(212,255,58,.16)">recorde</span>' : ''}${p.early ? ' <span class="rx-tag" style="color:#FFC23D;background:rgba(255,194,61,.14)">encerrado antes</span>' : ''}</div>
+            <div class="rx-pico-st"><div><b class="num">${hms(p.t)}</b><span>tempo</span></div><div><b class="num">${mStr(p.dist)}</b><span>distância</span></div><div><b class="num">${pkPace(p, isRun)}</b><span>${isRun ? 'pace' : 'velocidade'}</span></div></div>${best && !pr ? `<div class="muted small" style="margin-top:6px">Seu melhor ${pkName(p)}: ${p.kind === 'dist' ? hms(best.p.t) : mStr(best.p.dist)} · ${shortDate(best.a.startedAt)}</div>` : ''}</div></button>`; }).join('')}</div>` : ''}
       ${(a.splits || []).length ? `<div class="wsec"><h2>Parciais</h2><span class="muted small">${isRun ? 'pace por km' : 'tempo por km'}</span></div>${splitsHTML(a)}` : ''}
       ${effs.length ? `<div class="wsec"><h2>Melhores trechos</h2></div><div class="rx-effs">${effs.map(([l, t]) => `<div><span>${l}</span><b class="num">${hms(t)}</b></div>`).join('')}</div>` : ''}
       ${isRun ? `<div class="wsec"><h2>Tênis</h2><button class="link" data-shoes2>Gerenciar</button></div>${sh.length ? `<div class="row" style="gap:8px;flex-wrap:wrap">${sh.map(s => `<button class="chip ${cur === s.id ? 'on' : ''}" data-shoe="${s.id}" ${editable ? '' : 'disabled'}>${esc(s.name)}</button>`).join('')}${editable ? `<button class="chip ${!cur ? 'on' : ''}" data-shoe="">Nenhum</button>` : ''}</div>` : `<button class="rx-glass rx-addshoe press" data-shoes2>${icon('plus', 18)}<span>Cadastrar tênis</span></button>`}` : ''}
@@ -301,6 +379,9 @@ function runBody(a, editable) {
         : `${a.difficulty != null ? `<div class="wsec"><h2>Esforço</h2></div><div class="fx-rpe" style="margin:0"><b class="num">${a.difficulty}</b><span>de 10</span></div>` : ''}${a.notes ? `<div class="fx-quote">“${esc(a.notes)}”</div>` : ''}`}
       <div style="height:170px"></div></div>`;
 }
+function pkFocus(m, el, a, i) { const p = a.picos[i]; if (!p) return; const sc = $('.scroll', el); sc && sc.scrollTo({ top: 0, behavior: Motion.reduced ? 'auto' : 'smooth' }); haptic(5);
+  $$('[data-pkfocus]', el).forEach((b, k) => b.classList.toggle('on', k === i));
+  if (m && m._pk) { m._pk.forEach((l, k) => l && l.setStyle({ opacity: k === i ? 1 : .25, weight: k === i ? 9 : 5 })); const l = m._pk[i]; if (l) { try { m.fitBounds(l.getBounds(), { padding: [40, 40], maxZoom: 18 }); } catch (e) {} } } }
 const ZN = [[0, 'Leve', '#A3FF12'], [4, 'Moderado', '#FFC23D'], [7, 'Intenso', '#FF7426'], [9, 'Máximo', '#E3192B']];
 Screens.runSummary = {
   noSwipe: true,
@@ -309,13 +390,14 @@ Screens.runSummary = {
     <div class="scroll rx-scope"><canvas id="rs-conf" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"></canvas>${runBody(act, true)}</div>
     <div class="wcta fx-ctas" style="flex-direction:column;gap:6px"><div class="row" style="gap:10px;width:100%"><button class="icon-btn fx-sq" id="rs-photo" aria-label="Adicionar foto">${icon('camera', 19)}</button><button class="btn rx-cta" style="flex:1" id="rs-post">${icon('share', 18)}Salvar e publicar</button></div><div class="rs-sec"><button class="btn btn-ghost btn-sm" id="rs-save">Salvar sem publicar</button><button class="btn btn-ghost btn-sm" style="color:#FF6B76" id="rs-discard">Descartar</button></div></div>`; },
   mount(el, { act }) {
-    const color = act.sport === 'corrida' ? RUN_C : SPORTS[act.sport].c; runMap($('#rs-map', el), act.route, color); haptic([20, 60, 20]);
+    const color = act.sport === 'corrida' ? RUN_C : SPORTS[act.sport].c; let mm = runMap($('#rs-map', el), act.route, color, act.picos); haptic([20, 60, 20]);
+    el.addEventListener('click', e => { const f = e.target.closest('[data-pkfocus]'); if (f) pkFocus(mm, el, act, +f.dataset.pkfocus); });
     const prs = prsIn(act); setTimeout(() => confetti($('#rs-conf', el), prs.length ? 90 : 36), 300);
     if (prs.length) { Voice.say(`Novo recorde: ${prs[0].l}!`); }
     let shoeId = act.sport === 'corrida' ? ((defaultShoe() || {}).id || null) : null; let diff = 5; let img = null;
     const r = $('#rpe', el); if (r) { const upd = () => { diff = +r.value; const z = ZN.filter(x => diff >= x[0]).pop(); $('#rpe-v', el).textContent = diff; $('#rpe-v', el).style.color = z[2]; $('#rpe-z', el).textContent = z[1]; }; r.oninput = () => { upd(); haptic(3); }; upd(); }
     el.addEventListener('click', e => { const s = e.target.closest('[data-shoe]'); if (s) { shoeId = s.dataset.shoe || null; $$('[data-shoe]', el).forEach(x => x.classList.toggle('on', x === s)); }
-      if (e.target.closest('[data-shoes2]')) shoesSheet(() => { const box = $('.rx-scope', el); const y = box.scrollTop; const t = $('#rs-title', el).value, n = $('#rs-txt', el).value; box.innerHTML = `<canvas id="rs-conf" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"></canvas>` + runBody({ ...act, shoeId: shoeId === null ? undefined : shoeId }, true); runMap($('#rs-map', el), act.route, color); $('#rs-title', el).value = t; $('#rs-txt', el).value = n; box.scrollTop = y; const r2 = $('#rpe', el); r2.value = diff; r2.oninput = () => { diff = +r2.value; const z = ZN.filter(x => diff >= x[0]).pop(); $('#rpe-v', el).textContent = diff; $('#rpe-v', el).style.color = z[2]; $('#rpe-z', el).textContent = z[1]; }; r2.oninput(); shoeId = shoeId || (defaultShoe() || {}).id || null; }); });
+      if (e.target.closest('[data-shoes2]')) shoesSheet(() => { const box = $('.rx-scope', el); const y = box.scrollTop; const t = $('#rs-title', el).value, n = $('#rs-txt', el).value; box.innerHTML = `<canvas id="rs-conf" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5"></canvas>` + runBody({ ...act, shoeId: shoeId === null ? undefined : shoeId }, true); mm = runMap($('#rs-map', el), act.route, color, act.picos); $('#rs-title', el).value = t; $('#rs-txt', el).value = n; box.scrollTop = y; const r2 = $('#rpe', el); r2.value = diff; r2.oninput = () => { diff = +r2.value; const z = ZN.filter(x => diff >= x[0]).pop(); $('#rpe-v', el).textContent = diff; $('#rpe-v', el).style.color = z[2]; $('#rpe-z', el).textContent = z[1]; }; r2.oninput(); shoeId = shoeId || (defaultShoe() || {}).id || null; }); });
     $('#rs-photo', el).onclick = async () => { const d = await chooseImage(1280, .74); if (d) { img = d; toast('Foto adicionada ao post', 'camera'); $('#rs-photo', el).classList.add('on'); } };
     const save = async publish => { const btns = $$('#rs-post,#rs-save', el); btns.forEach(b => b.disabled = true);
       try { const notes = $('#rs-txt', el).value.trim(); const a = await API.addActivity({ ...act, title: $('#rs-title', el).value.trim() || act.title, difficulty: diff, notes: notes || null, shoeId: shoeId || null, prCount: prs.length });
@@ -331,7 +413,8 @@ Screens.runDetail = {
     return `<div class="topbar" style="z-index:600"><button class="icon-btn glass" data-back aria-label="Voltar">${icon('back', 20, 2)}</button><div class="title">${esc(a.title || 'Corrida')}</div><button class="icon-btn glass" data-rmore aria-label="Excluir corrida">${icon('trash', 18)}</button></div>
     <div class="scroll rx-scope">${runBody(a, false)}</div>
     <div class="wcta fx-ctas"><button class="btn rx-cta" style="flex:1" data-rpub>${icon('share', 18)}Publicar na comunidade</button></div>`; },
-  mount(el, { id }) { const a = API.acts.find(x => x.id === id); if (!a) return; runMap($('#rs-map', el), a.route, a.sport === 'corrida' ? RUN_C : SPORTS[a.sport].c); bindScrollFx(el, { bar: $('.topbar', el), threshold: 200 });
+  mount(el, { id }) { const a = API.acts.find(x => x.id === id); if (!a) return; const mm = runMap($('#rs-map', el), a.route, a.sport === 'corrida' ? RUN_C : SPORTS[a.sport].c, a.picos);
+    el.addEventListener('click', e => { const f = e.target.closest('[data-pkfocus]'); if (f) pkFocus(mm, el, a, +f.dataset.pkfocus); }); bindScrollFx(el, { bar: $('.topbar', el), threshold: 200 });
     $('[data-rpub]', el).onclick = () => composePost({ sport: a.sport, activity: a });
     $('[data-rmore]', el).onclick = async () => { if (await confirmDialog('Excluir esta corrida?', 'Ela sai do histórico, das marcas, dos tênis e dos desafios. Não dá para desfazer.', 'Excluir', true)) { try { await API.removeActivity(a.id); toast('Corrida excluída', 'trash'); Nav.back(); } catch (x) { toast(errMsg(x), 'x'); } } };
     el.addEventListener('click', e => { if (e.target.closest('[data-shoes2]')) shoesSheet(); }); },
