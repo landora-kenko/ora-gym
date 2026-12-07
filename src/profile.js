@@ -4,6 +4,7 @@
    ============================================================ */
 const LEVELS = ['Iniciante', 'Intermediário', 'Avançado'];
 
+const profKey = () => { const m = API.me || {}; return JSON.stringify([m.postsCount, m.name, m.handle, m.avatar, m.bio, m.covers, m.sports, m.private, m.level, m.followersCount, m.followingCount, API.acts.length]); };
 Screens.profile = {
   render() {
     const me = API.me; const main = mySports()[0]; const ach = Stats.achievements(API.acts, me); const got = ach.filter(a => a[2]).length;
@@ -34,7 +35,7 @@ Screens.profile = {
         <div class="bottom-space"></div></div></div>`;
   },
   mount(el) {
-    Motion.kinetic($('.pf-name', el), 300); bindScrollFx(el, { hero: $('.hero-stack', el) }); hydrateImages(el);
+    el._k = profKey(); Motion.kinetic($('.pf-name', el), 300); bindScrollFx(el, { hero: $('.hero-stack', el) }); hydrateImages(el);
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-badge]'); if (b) { const x = Stats.achievements(API.acts, API.me)[+b.dataset.badge];
         Sheet.open(`<div style="text-align:center;padding:10px 0"><span style="display:grid;place-items:center;width:70px;height:70px;margin:0 auto;border-radius:50%;background:${x[2] ? 'rgba(227,25,43,.16);color:#FF4A57' : 'rgba(255,255,255,.06)'}" data-e="0">${icon(x[2] ? x[1] : 'lock', 28)}</span><h3 class="h2" style="margin-top:16px" data-e="1">${x[0]}</h3><p class="muted small" data-e="2">${x[2] ? 'Conquista desbloqueada.' : `Progresso: ${Math.round(x[3] * 100)}%`}</p><div class="bar" style="margin:16px 30px 0" data-e="3"><i data-bar="${x[3]}" style="transform:scaleX(0)"></i></div></div>`, w => Motion.fillBars(w), { label: x[0] }); }
@@ -47,7 +48,7 @@ Screens.profile = {
     (async () => { const box = $('[data-async="pf-posts"]', el); try { const L = await API.postsBy(API.me.id);
       box.innerHTML = L.length ? `<div class="pf-posts">${L.map(p => postCard(p, true)).join('')}</div>` : emptyBox('Sem publicações ainda. Conclua uma atividade e publique o resultado.'); hydrateImages(box); wirePosts(box); } catch (x) { box.innerHTML = emptyBox(errMsg(x)); } })();
   },
-  onReturn() { Nav.refresh(); },
+  onReturn(el) { if (profKey() !== el._k) Nav.refresh(); else syncPostsIn(el); },
 };
 async function followListSheet(id, kind) {
   Sheet.open(`<h3 class="h2">${kind === 'followers' ? 'Seguidores' : 'Seguindo'}</h3><div class="stack fl-list" style="gap:8px;margin-top:14px"><div class="skeleton" style="height:56px;border-radius:16px"></div></div>`,

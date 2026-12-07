@@ -26,7 +26,8 @@ function postCard(p, compact = false) {
       <button class="icon-btn ${liked ? 'liked' : ''}" data-like="${p.id}" aria-label="Curtir" aria-pressed="${liked}">${icon(liked ? 'heartFill' : 'heart', 23)}</button><span class="small" style="font-weight:600;min-width:24px" data-likes="${p.id}">${fmt(p.likeCount || 0)}</span>
       <button class="icon-btn" data-comments="${p.id}" aria-label="Comentários">${icon('comment', 22)}</button><span class="small muted" style="font-weight:600" data-ccount="${p.id}">${fmt(p.commentCount || 0)}</span>
       <button class="icon-btn" data-sharepost="${p.id}" aria-label="Compartilhar">${icon('share', 21)}</button></div></div>
-    ${p.text ? `<p style="margin:4px 4px 0;font-size:14px;line-height:1.5;white-space:pre-wrap"><b>${esc(p.author.name.split(' ')[0])}</b> <span style="color:#D3DCE8">${esc(p.text)}</span></p>` : ''}</article>`;
+    ${p.text ? `<p class="post-cap" data-open="${p.id}"><b>${esc(p.author.name.split(' ')[0])}</b> <span>${esc(p.text)}</span></p>` : ''}
+    ${p.commentCount ? `<button class="post-more-cm" data-open="${p.id}" data-focus="1">Ver ${p.commentCount === 1 ? 'o comentário' : `os ${fmt(p.commentCount)} comentários`}</button>` : ''}</article>`;
 }
 function wirePosts(root) {
   if (root._postsWired) return; root._postsWired = true;
@@ -41,13 +42,27 @@ function wirePosts(root) {
   root.addEventListener('click', async e => {
     const t = e.target;
     const l = t.closest('[data-like]'); if (l) return toggleLike(l.dataset.like);
-    const d = t.closest('[data-dbl]'); if (d) { const id = d.dataset.dbl; const now = Date.now(); if (now - (lastTap[id] || 0) < 320) { if (!API.isLiked(id)) toggleLike(id, true); else heartBurst(id); lastTap[id] = 0; } else lastTap[id] = now; return; }
-    const c = t.closest('[data-comments]'); if (c) return commentsSheet(postCache.get(c.dataset.comments), root);
+    const d = t.closest('[data-dbl]'); if (d) { const id = d.dataset.dbl; const now = Date.now(); clearTimeout(root._tapT);
+      if (now - (lastTap[id] || 0) < 320) { if (!API.isLiked(id)) toggleLike(id, true); else heartBurst(id); lastTap[id] = 0; }
+      else { lastTap[id] = now; root._tapT = setTimeout(() => { lastTap[id] = 0; root._detail ? root._detail.zoom(d) : openPost(id); }, 300); } return; }
+    const c = t.closest('[data-comments]'); if (c) return root._detail ? root._detail.focus() : openPost(c.dataset.comments, true);
+    const op = t.closest('[data-open]'); if (op && !root._detail) return openPost(op.dataset.open, !!op.dataset.focus);
     const sh = t.closest('[data-sharepost]'); if (sh) { const p = postCache.get(sh.dataset.sharepost); return shareSheet(`${p.activity ? p.activity.title : 'Post'} — ${p.author.name}`, p.activity ? p.activity.stats.map(s => s[1]).join(' · ') : (p.text || ''), location.origin + location.pathname); }
     const f = t.closest('[data-follow]'); if (f) { const id = f.dataset.follow; f.disabled = true; try { await API.follow(id); $$(`[data-follow="${id}"]`, root).forEach(x => x.remove()); toast('Seguindo'); } catch (x) { f.disabled = false; toast(errMsg(x), 'x'); } return; }
     const pr = t.closest('[data-profile]'); if (pr) { const id = pr.dataset.profile; if (id === API.me.id) Nav.go('profile'); else Nav.push('user', { id }); return; }
-    const m = t.closest('[data-pmore]'); if (m) { const p = postCache.get(m.dataset.pmore); if (await confirmDialog('Excluir post?', 'O post, as curtidas e os comentários somem para todos.', 'Excluir', true)) { try { await API.removePost(p); $(`[data-post="${p.id}"]`, root).remove(); toast('Post excluído', 'trash'); } catch (x) { toast(errMsg(x), 'x'); } } }
+    const m = t.closest('[data-pmore]'); if (m) { const p = postCache.get(m.dataset.pmore); if (await confirmDialog('Excluir post?', 'O post, as curtidas e os comentários somem para todos.', 'Excluir', true)) { try { await API.removePost(p); p._deleted = true; if (root._detail) Nav.back(); else { const n = $(`[data-post="${p.id}"]`, root); n && n.remove(); } toast('Post excluído', 'trash'); } catch (x) { toast(errMsg(x), 'x'); } } }
   });
+}
+const openPost = (id, focus = false) => { haptic(5); Nav.push('post', { id, focus }); };
+/* ao voltar para uma lista, só atualiza curtidas/comentários/posts excluídos (sem recarregar) */
+function syncPostsIn(root) {
+  $$('[data-post]', root).forEach(card => { const p = postCache.get(card.dataset.post); if (!p) return; if (p._deleted) { card.remove(); return; }
+    const on = API.isLiked(p.id);
+    $$('[data-like]', card).forEach(b => { if (b.classList.contains('liked') === on) return; b.classList.toggle('liked', on); b.setAttribute('aria-pressed', on); b.innerHTML = icon(on ? 'heartFill' : 'heart', 23); });
+    $$('[data-likes]', card).forEach(n => n.textContent = fmt(p.likeCount || 0)); $$('[data-ccount]', card).forEach(n => n.textContent = fmt(p.commentCount || 0));
+    if (!card.matches('article')) return; const mc = $('.post-more-cm', card); const lbl = `Ver ${p.commentCount === 1 ? 'o comentário' : `os ${fmt(p.commentCount)} comentários`}`;
+    if (p.commentCount && mc) mc.textContent = lbl; else if (p.commentCount) card.insertAdjacentHTML('beforeend', `<button class="post-more-cm" data-open="${p.id}" data-focus="1">${lbl}</button>`); });
+  $$('[data-follow]', root).forEach(b => { if (API.following.has(b.dataset.follow)) b.remove(); });
 }
 async function commentsSheet(p, root) {
   if (!p) return;
@@ -86,7 +101,7 @@ Screens.social = {
       <div class="bottom-space"></div></div></div>`;
   },
   mount(el) {
-    wirePosts(el); let last = null, loading = false;
+    wirePosts(el); el._pc = API.me.postsCount || 0; let last = null, loading = false;
     const load = async (more = false) => { if (loading) return; loading = true; const list = $('#feed-list', el);
       try { const L = await API.feed({ sport: socialFilter, scope: socialScope, after: more ? last : null }); if (!more) list.innerHTML = '';
         $('.feed-more', list) && $('.feed-more', list).remove();
@@ -105,7 +120,7 @@ Screens.social = {
     load();
     (async () => { const box = $('[data-async="sugg"]', el); if (!box || getComputedStyle(box.parentElement).display === 'none') return; try { const L = await API.suggestions(); box.innerHTML = L.length ? `<div class="stack">${L.map(userRow).join('')}</div>` : '<p class="muted small">Sem sugestões por enquanto.</p>'; hydrateImages(box); wireUserRows(box); } catch (x) {} })();
   },
-  onReturn() { Nav.refresh(); },
+  onReturn(el) { if ((API.me.postsCount || 0) !== el._pc) Nav.refresh(); else syncPostsIn(el); },
 };
 const userRow = u => `<div class="list-item" data-urow="${u.id}"><button class="row" style="flex:1;min-width:0;gap:12px;text-align:left" data-profile-open="${u.id}">${avatar(u)}<div style="min-width:0"><div class="h3" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(u.name)}</div><div class="muted small">@${esc(u.handle)}${u.sports ? ' · ' + u.sports.slice(0, 2).map(s => SPORTS[s] ? SPORTS[s].short : '').join(', ') : ''}</div></div></button>
   ${u.id === API.me.id ? '' : `<button class="chip ${API.following.has(u.id) ? '' : 'on'}" style="height:34px" data-ufollow="${u.id}">${API.following.has(u.id) ? 'Seguindo' : 'Seguir'}</button>`}</div>`;
@@ -122,26 +137,136 @@ function peopleSheet() {
       let tm; $('#ps-q', w).oninput = e => { clearTimeout(tm); const q = e.target.value; tm = setTimeout(async () => { try { show(q.trim() ? await API.searchUsers(q) : await API.suggestions()); } catch (x) {} }, 300); }; }, { label: 'Pessoas' });
 }
 
-/* ---------------- Perfil de outro usuário ---------------- */
-Screens.user = {
-  render({ id }) { return `<div class="topbar solid"><button class="icon-btn glass" data-back aria-label="Voltar">${icon('back', 20, 2)}</button><div class="title">Perfil</div><span style="width:46px"></span></div><div class="scroll"><div class="pad page u-body" style="padding-top:calc(var(--safe-top) + 74px)"><div class="card skeleton" style="height:180px"></div></div></div>`; },
-  async mount(el, { id }) {
-    const box = $('.u-body', el);
-    try { const u = await API.getUser(id); if (!u) { box.innerHTML = emptyBox('Usuário não encontrado.'); return; }
-      const [acts, posts] = await Promise.all([API.activitiesOf(id).catch(() => null), API.postsBy(id).catch(() => [])]);
-      const main = (u.sports || [])[0] || 'musculacao'; const fol = API.following.has(id);
-      box.innerHTML = `<div class="row" style="gap:16px">${avatar(u, 'lg')}<div style="flex:1;min-width:0"><h1 class="display" style="font-size:26px;margin:0">${esc(u.name)}</h1><div class="muted small">@${esc(u.handle)}${u.private ? ' · ' + icon('lock', 12, 2, 'style="display:inline;vertical-align:-1px"') + ' privado' : ''}</div></div></div>
-        ${u.bio ? `<p style="margin:14px 0 0;line-height:1.5">${esc(u.bio)}</p>` : ''}
-        <div class="row" style="gap:18px;margin:18px 0;justify-content:space-around">${[[u.postsCount || 0, 'Posts'], [u.followersCount || 0, 'Seguidores'], [u.followingCount || 0, 'Seguindo']].map(x => `<div style="text-align:center"><div class="h2">${fmt(x[0])}</div><div class="muted small">${x[1]}</div></div>`).join('')}</div>
-        <button class="btn ${fol ? 'btn-ghost' : 'btn-white'} btn-block" data-ufollow-big>${fol ? 'Seguindo' : 'Seguir'}</button>
-        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:16px">${(u.sports || []).map(s => `<span class="tag" style="color:${SPORTS[s].c}">${icon(SPORTS[s].icon, 13, 2)}${SPORTS[s].name}</span>`).join('')}</div>
-        ${acts ? `<div class="wsec"><h2>Atividades recentes</h2><span class="muted small">${acts.length}</span></div>${acts.length ? `<div class="stack">${acts.slice(0, 5).map(a => `<div class="list-item"><span class="ico" style="color:${SPORTS[a.sport].c}">${icon(SPORTS[a.sport].icon, 20)}</span><div style="flex:1;min-width:0"><div class="h3">${esc(a.title || SPORTS[a.sport].name)}</div><div class="muted small">${shortDate(a.startedAt)} · ${statLine(a.sport, a)}</div></div></div>`).join('')}</div>` : emptyBox('Sem atividades ainda.')}` : `<div class="card" style="margin-top:20px;text-align:center"><span>${icon('lock', 22)}</span><div class="muted small" style="margin-top:8px">Este perfil é privado. As atividades não são exibidas.</div></div>`}
-        <div class="wsec"><h2>Publicações</h2></div><div class="u-posts">${posts.length ? posts.map(p => postCard(p)).join('') : emptyBox('Nenhuma publicação.')}</div>`;
-      hydrateImages(box); wirePosts(box); Motion.drawLines(box);
-      $('[data-ufollow-big]', box).onclick = async e => { const b = e.currentTarget; b.disabled = true; try { if (API.following.has(id)) { await API.unfollow(id); b.textContent = 'Seguir'; b.className = 'btn btn-white btn-block'; } else { await API.follow(id); b.textContent = 'Seguindo'; b.className = 'btn btn-ghost btn-block'; } } catch (x) { toast(errMsg(x), 'x'); } b.disabled = false; };
-    } catch (x) { box.innerHTML = emptyBox(errMsg(x)); }
+/* ---------------- Post em detalhe ---------------- */
+function openActivityOf(id) {
+  const a = API.acts.find(x => x.id === id); if (!a) return toast('Atividade não encontrada', 'x');
+  if (a.route && a.route.length > 1 && Screens.runDetail) Nav.push('runDetail', { id }); else if (a.sport === 'musculacao' && Screens.liftSummary) Nav.push('liftSummary', { id }); else activitySheet(a);
+}
+function photoViewer(src) {
+  const ov = document.createElement('div'); ov.className = 'pv'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Foto');
+  ov.innerHTML = `<div class="pv-sc"><img src="${src}" alt=""></div><button class="icon-btn glass pv-x" aria-label="Fechar">${icon('x', 20, 2)}</button><div class="pv-hint">Toque duas vezes para ampliar</div>`;
+  document.body.appendChild(ov); A(ov, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+  const sc = $('.pv-sc', ov), img = $('img', ov); let z = false, last = 0, moved = false, tm;
+  const close = () => A(ov, [{ opacity: 1 }, { opacity: 0 }], { duration: 160 }).finished.then(() => ov.remove(), () => ov.remove());
+  sc.addEventListener('pointerdown', () => { moved = false; }); sc.addEventListener('scroll', () => { moved = true; });
+  sc.addEventListener('click', e => { if (moved) return; const now = Date.now(); clearTimeout(tm);
+    if (now - last < 300) { last = 0; const r = img.getBoundingClientRect(); const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height; z = !z; ov.classList.toggle('zoom', z);
+      if (z) requestAnimationFrame(() => { sc.scrollLeft = fx * sc.scrollWidth - sc.clientWidth / 2; sc.scrollTop = fy * sc.scrollHeight - sc.clientHeight / 2; }); return; }
+    last = now; tm = setTimeout(() => { if (!z) close(); }, 300); });
+  $('.pv-x', ov).onclick = close;
+  document.addEventListener('keydown', function k(e) { if (!ov.isConnected) return document.removeEventListener('keydown', k); if (e.key === 'Escape') close(); });
+}
+const cmRow = c => `<div class="pd-cm-row" data-cid="${c.id || ''}"><button data-profile="${c.uid}" aria-label="Perfil de ${esc(c.name)}">${avatar(c, 'sm')}</button>
+  <div style="flex:1;min-width:0"><div class="small" style="line-height:1.45"><button class="pd-cm-name" data-profile="${c.uid}">${esc(c.name)}</button> <span style="color:#D3DCE8;white-space:pre-wrap;word-break:break-word">${esc(c.text)}</span></div>
+  <div class="muted" style="font-size:11px;margin-top:3px">${ago(c.ts)}${c.uid === API.me.id && c.id ? ` · <button class="link" style="font-size:11px" data-cmdel="${c.id}">Excluir</button>` : ''}</div></div></div>`;
+
+Screens.post = {
+  render() {
+    return `<div class="topbar solid"><button class="icon-btn glass" data-back aria-label="Voltar">${icon('back', 20, 2)}</button><div class="title">Publicação</div><span class="pd-act" style="width:46px;display:flex;justify-content:flex-end"></span></div>
+      <div class="scroll"><div class="pad page pd" style="padding-top:calc(var(--safe-top) + 74px)"><div class="card skeleton" style="height:420px"></div></div></div>`;
   },
+  async mount(el, { id, focus }) {
+    const box = $('.pd', el);
+    let p = postCache.get(id); if (!p || p._deleted) { try { p = await API.getPost(id); } catch (x) { box.innerHTML = emptyBox(errMsg(x)); return; } }
+    if (!p) { box.innerHTML = emptyBox('Esta publicação não existe mais.'); return; }
+    postCache.set(p.id, p); const sp = SPORTS[p.sport] || SPORTS.musculacao; const A2 = p.activity; const mine = p.authorId === API.me.id; const liked = API.isLiked(p.id);
+    const hasRoute = A2 && A2.route && A2.route.length > 1; const ownAct = mine && A2 && A2.id && API.acts.some(x => x.id === A2.id);
+    if (mine) $('.pd-act', el).innerHTML = `<button class="icon-btn glass" data-pmore="${p.id}" aria-label="Excluir publicação">${icon('trash', 19)}</button>`;
+    const when = new Date(p.ts).toLocaleString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    box.innerHTML = `<article data-post="${p.id}">
+      <header class="between" style="margin-bottom:14px" data-e="0"><button class="row" style="gap:12px;text-align:left;min-width:0" data-profile="${p.authorId}">${avatar(p.author)}<div style="min-width:0"><div class="h3">${esc(p.author.name)}</div><div class="muted small">@${esc(p.author.handle)} · ${ago(p.ts)}</div></div></button>
+        ${mine || API.following.has(p.authorId) ? '' : `<button class="chip on" style="height:34px" data-follow="${p.authorId}">Seguir</button>`}</header>
+      ${p.imageId ? `<div class="pd-media" data-dbl="${p.id}" data-e="1"><img data-img="${p.imageId}" alt="Foto da publicação"></div>`
+        : hasRoute ? `<div class="pd-map" data-e="1"><div id="pd-map"></div></div>` : ''}
+      ${A2 ? `<div class="pd-actv" data-e="2"><div class="between" style="gap:10px"><div style="min-width:0"><div class="kicker" style="color:${sp.c}">${icon(sp.icon, 13, 2)} ${esc(sp.name)}</div><div class="display" style="font-size:24px;margin-top:6px">${esc(A2.title || sp.name)}</div></div>${A2.pr ? `<span class="tag neon">${icon('medal', 13, 2)}Recorde</span>` : ''}</div>
+        <div class="pd-stats">${(A2.stats || []).map(x => `<div><div class="num">${esc(x[1])}</div><div class="muted small">${esc(x[0])}</div></div>`).join('')}</div>
+        ${ownAct ? `<button class="btn btn-ghost btn-sm btn-block" style="margin-top:14px" data-pact="${A2.id}">Ver atividade completa ${icon('next', 15, 2)}</button>` : ''}</div>` : ''}
+      <div class="between" style="margin-top:12px" data-e="3"><div class="row" style="gap:2px">
+        <button class="icon-btn ${liked ? 'liked' : ''}" data-like="${p.id}" aria-label="Curtir" aria-pressed="${liked}">${icon(liked ? 'heartFill' : 'heart', 23)}</button><span class="small" style="font-weight:600;min-width:24px" data-likes="${p.id}">${fmt(p.likeCount || 0)}</span>
+        <button class="icon-btn" data-comments="${p.id}" aria-label="Comentar">${icon('comment', 22)}</button><span class="small muted" style="font-weight:600" data-ccount="${p.id}">${fmt(p.commentCount || 0)}</span>
+        <button class="icon-btn" data-sharepost="${p.id}" aria-label="Compartilhar">${icon('share', 21)}</button></div></div>
+      ${p.text ? `<p class="pd-text" data-e="4"><button class="pd-cm-name" data-profile="${p.authorId}">${esc(p.author.name.split(' ')[0])}</button> ${esc(p.text)}</p>` : ''}
+      <div class="muted small" style="margin:8px 4px 0">${esc(when)}</div></article>
+      <div class="wsec"><h2>Comentários</h2><span class="muted small" data-ccount="${p.id}">${fmt(p.commentCount || 0)}</span></div>
+      <div class="pd-cms"><div class="skeleton" style="height:44px;border-radius:14px"></div></div>
+      <div style="height:120px"></div>`;
+    el.insertAdjacentHTML('beforeend', `<form class="pd-form"><span class="pd-me">${meAv('sm')}</span><label class="sr" for="pd-in">Escreva um comentário</label><input class="input" id="pd-in" placeholder="Comente algo…" autocomplete="off" maxlength="600" enterkeyhint="send"><button class="icon-btn pd-send" aria-label="Enviar" disabled>${icon('arrow', 20, 2)}</button></form>`);
+    hydrateImages(el); Motion.enter && Motion.enter(box, 0, 30);
+    const input = $('#pd-in', el), send = $('.pd-send', el), list = $('.pd-cms', box);
+    el._detail = { focus: () => { input.focus(); input.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, zoom: d => { const im = $('img', d); im && im.src && im.src.startsWith('data:') && photoViewer(im.src); } };
+    wirePosts(el);
+    if (hasRoute) { const m = $('#pd-map', box); try { if (window.runMap && window.L) runMap(m, A2.route, sp.c); else throw 0; } catch (x) { m.innerHTML = routeSVG(A2.route, { color: sp.c }); } }
+    box.addEventListener('click', e => { const a = e.target.closest('[data-pact]'); if (a) openActivityOf(a.dataset.pact); });
+    const loadCms = async () => { try { const L = await API.comments(p.id); list.innerHTML = L.length ? L.map(cmRow).join('') : '<p class="muted small pd-none" style="margin:4px">Nenhum comentário ainda. Seja o primeiro.</p>'; hydrateImages(list);
+      if (L.length !== (p.commentCount || 0) && L.length < 100) { p.commentCount = L.length; $$(`[data-ccount="${p.id}"]`, el).forEach(n => n.textContent = fmt(L.length)); } } catch (x) { list.innerHTML = `<p class="muted small">${errMsg(x)}</p>`; } };
+    loadCms();
+    list.addEventListener('click', async e => { const d = e.target.closest('[data-cmdel]'); if (!d) return; if (!(await confirmDialog('Excluir comentário?', '', 'Excluir', true))) return;
+      try { await API.removeComment(p, d.dataset.cmdel); d.closest('.pd-cm-row').remove(); p.commentCount = Math.max(0, (p.commentCount || 1) - 1); $$(`[data-ccount="${p.id}"]`, el).forEach(n => n.textContent = fmt(p.commentCount)); } catch (x) { toast(errMsg(x), 'x'); } });
+    input.oninput = () => { send.disabled = !input.value.trim(); };
+    $('.pd-form', el).onsubmit = async e => { e.preventDefault(); const v = input.value.trim(); if (!v) return; input.value = ''; send.disabled = true;
+      try { const c = await API.comment(p, v); $('.pd-none', list) && $('.pd-none', list).remove(); list.insertAdjacentHTML('beforeend', cmRow(c)); hydrateImages(list);
+        p.commentCount = (p.commentCount || 0) + 1; $$(`[data-ccount="${p.id}"]`, el).forEach(n => n.textContent = fmt(p.commentCount)); haptic(6); list.lastElementChild.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      catch (x) { input.value = v; send.disabled = false; toast(errMsg(x), 'x'); } };
+    if (focus) setTimeout(() => el._detail.focus(), 450);
+  },
+  onReturn(el) { syncPostsIn(el); },
 };
+
+/* ---------------- Perfil de outro usuário ---------------- */
+const tileHTML = p => { postCache.set(p.id, p); const sp = SPORTS[p.sport] || SPORTS.musculacao; const A2 = p.activity;
+  const inner = p.imageId ? `<img data-img="${p.imageId}" alt="">`
+    : A2 && A2.route && A2.route.length > 1 ? `<div class="up-tr">${routeSVG(A2.route, { color: sp.c, w: 300, h: 300, pad: 30 })}</div>`
+    : A2 ? `<div class="up-tt"><b>${esc((A2.stats && A2.stats[0] && A2.stats[0][1]) || '')}</b><span>${esc(A2.title || sp.name)}</span></div>`
+    : `<div class="up-tt txt"><span>${esc((p.text || '').slice(0, 90))}</span></div>`;
+  return `<button class="up-tile" data-open="${p.id}" data-post="${p.id}" aria-label="Abrir publicação">${inner}<span class="up-tb" style="color:${sp.c}">${icon(sp.icon, 13, 2)}</span>${p.likeCount ? `<span class="up-tl">${icon('heartFill', 12)}<b data-likes="${p.id}">${fmt(p.likeCount)}</b></span>` : ''}</button>`; };
+const sportSummary = (s, acts) => { const L = acts.filter(a => a.sport === s); const secs = L.reduce((t, a) => t + (a.duration || 0), 0);
+  const km = L.reduce((t, a) => t + (a.route && a.distance ? a.distance / 1000 : 0), 0);
+  return km >= 1 ? `${L.length} ${L.length === 1 ? 'atividade' : 'atividades'} · ${km.toFixed(km < 100 ? 1 : 0).replace('.', ',')} km` : `${L.length} ${L.length === 1 ? 'atividade' : 'atividades'}${secs ? ' · ' + Math.round(secs / 3600) + ' h' : ''}`; };
+let upView = 'grid';
+
+Screens.user = {
+  render() {
+    return `<div class="topbar up-bar"><button class="icon-btn glass" data-back aria-label="Voltar">${icon('back', 20, 2)}</button><div class="title"></div><span style="width:46px"></span></div>
+      <div class="scroll"><div class="up-body"><div class="up-hero"><div class="skeleton" style="position:absolute;inset:0;border-radius:0"></div></div><div class="pad page"><div class="card skeleton" style="height:180px;margin-top:20px"></div></div></div></div>`;
+  },
+  async mount(el, { id }) {
+    const body = $('.up-body', el);
+    try { const u = await API.getUser(id); if (!u) { body.innerHTML = `<div class="pad page" style="padding-top:calc(var(--safe-top) + 80px)">${emptyBox('Usuário não encontrado.')}</div>`; return; }
+      $('.up-bar .title', el).textContent = u.name;
+      const [acts, posts] = await Promise.all([API.activitiesOf(id).catch(() => null), API.postsBy(id, { limit: 24 }).catch(() => [])]);
+      const main = (u.sports || [])[0] || 'musculacao'; const fol = API.following.has(id); const cov = u.covers && u.covers.profile && u.covers.profile.img;
+      const goals = (u.goals || []).map(k => GOALS.find(g => g[0] === k)).filter(Boolean);
+      body.innerHTML = `<div class="up-hero">${cov ? `<img class="scene-photo is-cover" data-img="${cov}" alt="">` : scene('profile', main, { pos: 'center 25%' })}<div class="up-fade"></div></div>
+        <div class="pad page up-main">
+          <div class="up-id" data-e="0">${avatar(u, 'xl')}<div style="min-width:0;flex:1"><h1 class="display up-name">${esc(u.name)}</h1>
+            <div class="muted small">@${esc(u.handle)}${u.level ? ` · ${esc(u.level)}` : ''}${u.private ? ` · ${icon('lock', 12, 2, 'style="display:inline;vertical-align:-1px"')} privado` : ''}</div></div></div>
+          ${u.bio ? `<p class="up-bio" data-e="1">${esc(u.bio)}</p>` : ''}
+          <div class="up-stats" data-e="2">${[[u.postsCount || 0, 'Publicações', ''], [u.followersCount || 0, 'Seguidores', 'followers'], [u.followingCount || 0, 'Seguindo', 'following'], [acts ? acts.length : '—', 'Atividades', '']].map(x => `<button ${x[2] ? `data-flist="${x[2]}"` : 'disabled'}><b class="num">${typeof x[0] === 'number' ? fmt(x[0]) : x[0]}</b><span>${x[1]}</span></button>`).join('')}</div>
+          <div class="row" style="gap:10px" data-e="3"><button class="btn ${fol ? 'btn-ghost' : 'btn-white'}" style="flex:1" data-ufollow-big>${fol ? 'Seguindo' : 'Seguir'}</button><button class="icon-btn" style="width:54px;height:54px;background:rgba(255,255,255,.06);border:1px solid var(--stroke)" data-ushare aria-label="Compartilhar perfil">${icon('share', 20)}</button></div>
+          ${goals.length ? `<div class="wsec"><h2>Objetivos</h2></div><div class="up-goals">${goals.map(([k, n, d, ic]) => `<div class="up-goal"><span class="ico">${icon(ic, 18)}</span><div style="min-width:0"><div class="h3">${esc(n)}</div><div class="muted small">${esc(d)}</div></div></div>`).join('')}</div>` : ''}
+          ${(u.sports || []).length ? `<div class="wsec"><h2>Esportes</h2></div><div class="up-sports">${u.sports.filter(s => SPORTS[s]).map(s => `<div class="up-sport" style="--c:${SPORTS[s].c}"><span class="ico">${icon(SPORTS[s].icon, 20)}</span><div class="h3">${SPORTS[s].name}</div><div class="muted small">${acts ? sportSummary(s, acts) : 'atividades privadas'}</div></div>`).join('')}</div>` : ''}
+          ${acts ? (acts.length ? `<div class="wsec"><h2>Atividades recentes</h2>${acts.length > 3 ? `<button class="link" data-uacts>Ver todas (${acts.length})</button>` : ''}</div><div class="stack up-acts">${acts.slice(0, 3).map(uActRow).join('')}</div>` : '')
+            : `<div class="card" style="margin-top:22px;text-align:center"><span>${icon('lock', 22)}</span><div class="muted small" style="margin-top:8px">Perfil privado. Siga para ver as atividades.</div></div>`}
+          <div class="wsec"><h2>Publicações</h2>${posts.length ? `<div class="up-vw" role="tablist"><button class="${upView === 'grid' ? 'on' : ''}" data-upv="grid" aria-label="Grade">${icon('grid', 17)}</button><button class="${upView === 'list' ? 'on' : ''}" data-upv="list" aria-label="Lista">${icon('list', 17)}</button></div>` : ''}</div>
+          <div class="up-posts"></div><div class="bottom-space"></div></div>`;
+      const all = [...posts]; let done = posts.length < 24, busy = false; const pbox = $('.up-posts', body);
+      const draw = () => { pbox.innerHTML = !all.length ? emptyBox('Nenhuma publicação ainda.') : (upView === 'grid' ? `<div class="up-grid">${all.map(tileHTML).join('')}</div>` : `<div class="pf-posts">${all.map(p => postCard(p, true)).join('')}</div>`) + (done ? '' : `<button class="btn btn-ghost btn-block up-more" style="margin-top:16px">Carregar mais</button>`); hydrateImages(pbox); };
+      draw(); hydrateImages(body); wirePosts(body); Motion.enter && Motion.enter(body, 0, 30);
+      body.addEventListener('click', async e => {
+        const v = e.target.closest('[data-upv]'); if (v) { upView = v.dataset.upv; $$('[data-upv]', body).forEach(b => b.classList.toggle('on', b === v)); draw(); haptic(5); return; }
+        if (e.target.closest('.up-more') && !busy) { busy = true; const b = e.target.closest('.up-more'); b.disabled = true; b.textContent = 'Carregando…';
+          try { const L = await API.postsBy(id, { limit: 24, after: all[all.length - 1].ts }); all.push(...L); done = L.length < 24; } catch (x) { toast(errMsg(x), 'x'); } busy = false; draw(); return; }
+        if (e.target.closest('[data-uacts]')) { e.target.closest('[data-uacts]').remove(); $('.up-acts', body).innerHTML = acts.map(uActRow).join(''); return; }
+        const fl = e.target.closest('[data-flist]'); if (fl) return followListSheet(id, fl.dataset.flist);
+        if (e.target.closest('[data-ushare]')) return shareSheet(`${u.name} no OraGym`, `@${u.handle}`, location.origin + location.pathname);
+      });
+      $('[data-ufollow-big]', body).onclick = async e => { const b = e.currentTarget; b.disabled = true; try { if (API.following.has(id)) { await API.unfollow(id); b.textContent = 'Seguir'; b.className = 'btn btn-white'; } else { await API.follow(id); b.textContent = 'Seguindo'; b.className = 'btn btn-ghost'; haptic(8); } } catch (x) { toast(errMsg(x), 'x'); } b.disabled = false; };
+      bindScrollFx && bindScrollFx(el, { bar: $('.up-bar', el), threshold: 180 });
+    } catch (x) { body.innerHTML = `<div class="pad page" style="padding-top:calc(var(--safe-top) + 80px)">${emptyBox(errMsg(x))}</div>`; }
+  },
+  onReturn(el) { syncPostsIn(el); },
+};
+const uActRow = a => `<div class="list-item"><span class="ico" style="color:${SPORTS[a.sport] ? SPORTS[a.sport].c : '#fff'}">${icon(SPORTS[a.sport] ? SPORTS[a.sport].icon : 'flame', 20)}</span><div style="flex:1;min-width:0"><div class="h3" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.title || (SPORTS[a.sport] || {}).name || 'Atividade')}</div><div class="muted small">${shortDate(a.startedAt)} · ${statLine(a.sport, a)}</div></div></div>`;
 
 /* ---------------- Desafios ---------------- */
 let chTab = 'ativos';

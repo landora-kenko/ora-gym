@@ -16,7 +16,7 @@ const Nav = {
         ? `<button class="tab-train" data-tab="train" aria-label="Treinar">${icon('bolt', 26, 2)}</button>`
         : `<button class="tab" data-tab="${id}" aria-label="${l}">${icon(ic, 23, 1.7)}<span>${l}</span></button>`).join('')}</nav>`;
     this.stage.appendChild(this.base);
-    this.root.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { haptic(8); this.go(b.dataset.tab); } });
+    this.root.addEventListener('click', e => { const b = e.target.closest('button[data-tab], a[data-tab]'); if (b) { haptic(8); this.go(b.dataset.tab); } });
     this.edgeSwipe(); this.ready = true;
   },
   buildSide() {

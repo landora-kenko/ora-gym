@@ -9,8 +9,15 @@ const INC = n => ({ __inc: n });
 /* ---------------- Adaptador Firestore ---------------- */
 function firestoreAdapter(F) {
   const { db, fs } = F;
-  const out = d => { if (!d) return null; const o = {}; for (const [k, v] of Object.entries(d)) o[k] = v && typeof v.toMillis === 'function' ? v.toMillis() : v; return o; };
-  const inp = data => { const o = {}; for (const [k, v] of Object.entries(data)) o[k] = v && v.__inc !== undefined ? fs.increment(v.__inc) : v; return o; };
+  /* O Firestore não aceita lista dentro de lista (estatísticas, percursos [lat,lng]) nem valores undefined:
+     listas internas viram { __a: [...] } ao salvar e voltam a ser listas ao ler. */
+  const plain = v => v && typeof v === 'object' && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+  const enc = (v, inArr) => { if (Array.isArray(v)) { const r = v.map(x => x === undefined ? null : enc(x, true)); return inArr ? { __a: r } : r; }
+    if (plain(v)) { if (v.__inc !== undefined) return fs.increment(v.__inc); const o = {}; for (const [k, x] of Object.entries(v)) if (x !== undefined) o[k] = enc(x, false); return o; } return v; };
+  const dec = v => { if (Array.isArray(v)) return v.map(dec); if (v && typeof v.toMillis === 'function') return v.toMillis();
+    if (plain(v)) { const ks = Object.keys(v); if (ks.length === 1 && ks[0] === '__a' && Array.isArray(v.__a)) return v.__a.map(dec); const o = {}; for (const [k, x] of Object.entries(v)) o[k] = dec(x); return o; } return v; };
+  const out = d => d ? dec(d) : null;
+  const inp = data => enc(data, false);
   const ref = p => fs.doc(db, p);
   return {
     async get(p) { const s = await fs.getDoc(ref(p)); return s.exists() ? { id: s.id, ...out(s.data()) } : null; },
@@ -190,11 +197,13 @@ const API = (() => {
     else rows = await D.query('posts', { where: [['visibility', '==', 'public'], ...sp], order: ['ts', 'desc'], limit: 20, after });
     await markLiked(rows); return rows;
   }
-  async function postsBy(id) { const where = [['authorId', '==', id]]; if (id !== uid()) where.push(['visibility', '==', 'public']); const rows = await D.query('posts', { where, order: ['ts', 'desc'], limit: 30 }); await markLiked(rows); return rows; }
+  async function postsBy(id, { after = null, limit = 30 } = {}) { const where = [['authorId', '==', id]]; if (id !== uid()) where.push(['visibility', '==', 'public']); const rows = await D.query('posts', { where, order: ['ts', 'desc'], limit, after }); await markLiked(rows); return rows; }
+  async function getPost(id) { const p = await D.get('posts/' + id); if (p) await markLiked([p]); return p; }
   async function setPostsVisibility(v) { const rows = await D.query('posts', { where: [['authorId', '==', uid()]], limit: 500 }); for (const r of rows) if (r.visibility !== v) await D.update('posts/' + r.id, { visibility: v }).catch(() => {}); }
   async function markLiked(rows) { await Promise.all(rows.filter(p => !st.liked.has(p.id)).map(async p => { const l = await D.get(`posts/${p.id}/likes/${uid()}`).catch(() => null); if (l) st.liked.add(p.id); })); }
   async function like(p) { await D.create(`posts/${p.id}/likes/${uid()}`, { ts: Date.now() }); await D.update('posts/' + p.id, { likeCount: INC(1) }); st.liked.add(p.id); if (p.authorId !== uid()) notify(p.authorId, { type: 'like', postId: p.id }); }
   async function unlike(p) { await D.del(`posts/${p.id}/likes/${uid()}`); await D.update('posts/' + p.id, { likeCount: INC(-1) }); st.liked.delete(p.id); }
+  async function removeComment(p, cid) { await D.del(`posts/${p.id}/comments/${cid}`); await D.update('posts/' + p.id, { commentCount: INC(-1) }).catch(() => {}); }
   async function comments(pid) { return D.query(`posts/${pid}/comments`, { order: ['ts', 'asc'], limit: 100 }); }
   async function comment(p, text) { const doc = { uid: uid(), name: st.me.name, handle: st.me.handle, avatar: st.me.avatar || null, text: text.slice(0, 600), ts: Date.now() };
     const id = await D.add(`posts/${p.id}/comments`, doc); await D.update('posts/' + p.id, { commentCount: INC(1) }); if (p.authorId !== uid()) notify(p.authorId, { type: 'comment', postId: p.id, text: doc.text.slice(0, 80) }); return { id, ...doc }; }
@@ -255,7 +264,7 @@ const API = (() => {
     loadSession, createProfile, updateProfile, getUser, putImage, getImage, removeImage: id => D.del('images/' + id), normHandle,
     get me() { return st.me; }, get acts() { return st.acts; }, get workouts() { return st.workouts; }, get following() { return st.following; }, get joined() { return st.joined; }, isLiked: id => st.liked.has(id),
     addActivity, removeActivity, activitiesOf, saveWorkout, removeWorkout,
-    createPost, feed, postsBy, setPostsVisibility, like, unlike, comments, comment, removePost,
+    createPost, feed, postsBy, getPost, setPostsVisibility, like, unlike, comments, comment, removeComment, removePost,
     follow, unfollow, searchUsers, suggestions, followersOf: id => D.query(`users/${id}/followers`, { limit: 200 }), followingOf: id => D.query(`users/${id}/following`, { limit: 200 }),
     notifications, markNotifsRead, createChallenge, listChallenges, getChallenge, myChallenges, join, leave, members, removeChallenge, syncChallenges,
     day, setDay, exportData, deleteAccount, refreshActs: loadActs,

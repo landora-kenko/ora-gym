@@ -287,8 +287,8 @@ async function openNotifications() {
   const close = Sheet.open(`<h3 class="h2" data-e="0">Notificações</h3><div class="stack nf" style="margin-top:16px;gap:8px"><div class="card skeleton" style="height:60px"></div></div>`, null, { label: 'Notificações' });
   try { const L = await API.notifications(); const box = $('.sheet-wrap:last-child .nf');
     const txt = n => n.type === 'like' ? 'curtiu seu post' : n.type === 'comment' ? `comentou: “${esc(n.text || '')}”` : n.type === 'follow' ? 'começou a seguir você' : 'interagiu com você';
-    box.innerHTML = L.length ? L.map(n => `<button class="list-item" style="text-align:left;${n.read ? '' : 'border-color:rgba(227,25,43,.5)'}" data-profile="${n.from}">${avatar({ name: n.fromName, avatar: n.fromAvatar })}<div style="flex:1"><div style="font-size:14px;line-height:1.4"><b>${esc((n.fromName || '').split(' ')[0])}</b> ${txt(n)}</div><div class="muted small" style="margin-top:2px">${ago(n.ts)}</div></div></button>`).join('') : '<p class="muted small">Nada por aqui ainda.</p>';
-    hydrateImages(box); box.addEventListener('click', e => { const b = e.target.closest('[data-profile]'); if (b) { close(); Nav.push('user', { id: b.dataset.profile }); } });
+    box.innerHTML = L.length ? L.map(n => `<button class="list-item" style="text-align:left;${n.read ? '' : 'border-color:rgba(227,25,43,.5)'}" data-profile="${n.from}" ${n.postId ? `data-npost="${n.postId}"` : ''}>${avatar({ name: n.fromName, avatar: n.fromAvatar })}<div style="flex:1"><div style="font-size:14px;line-height:1.4"><b>${esc((n.fromName || '').split(' ')[0])}</b> ${txt(n)}</div><div class="muted small" style="margin-top:2px">${ago(n.ts)}</div></div></button>`).join('') : '<p class="muted small">Nada por aqui ainda.</p>';
+    hydrateImages(box); box.addEventListener('click', e => { const b = e.target.closest('[data-profile]'); if (b) { close(); if (b.dataset.npost) Nav.push('post', { id: b.dataset.npost }); else Nav.push('user', { id: b.dataset.profile }); } });
     API.markNotifsRead(L).then(refreshNotifDot); } catch (x) { toast(errMsg(x), 'x'); }
 }
 function shareSheet(title, text, url) {
